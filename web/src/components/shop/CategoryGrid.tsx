@@ -196,6 +196,8 @@ export function CategoryGrid({ categories }: { categories: BrowseCategory[] }) {
                       // Category art comes from arbitrary Supabase/CDN URLs.
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={image}
                         alt=""
                         className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -273,6 +275,8 @@ export function CategoryGrid({ categories }: { categories: BrowseCategory[] }) {
                     {/* Background image with gradient overlay */}
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
+                      loading="lazy"
+                      decoding="async"
                       src={sub.image}
                       alt={sub.name}
                       className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"

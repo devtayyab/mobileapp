@@ -251,7 +251,7 @@ export default function CartView({
                     {image ? (
                       // Product images are arbitrary Supabase/CDN URLs.
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={image} alt={row.products?.name ?? ''} className="h-full w-full object-cover" />
+                      <img loading="lazy" decoding="async" src={image} alt={row.products?.name ?? ''} className="h-full w-full object-cover" />
                     ) : (
                       <span className="flex h-full w-full items-center justify-center text-content-tertiary">
                         <ShoppingBag size={22} />

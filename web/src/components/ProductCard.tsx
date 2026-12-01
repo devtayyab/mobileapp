@@ -56,12 +56,14 @@ export function ProductCard({
         className
       )}
     >
-      <Link href={`/product/${product.id}`} className="block">
+      <Link href={`/product/${product.id}`} prefetch={false} className="block">
         <div className="relative aspect-square overflow-hidden bg-surface-page">
           {product.imageUrl ? (
             // Product images come from arbitrary Supabase/CDN URLs.
             // eslint-disable-next-line @next/next/no-img-element
             <img
+              loading="lazy"
+              decoding="async"
               src={product.imageUrl}
               alt={product.name}
               className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
@@ -94,7 +96,7 @@ export function ProductCard({
           </p>
         )}
 
-        <Link href={`/product/${product.id}`}>
+        <Link href={`/product/${product.id}`} prefetch={false}>
           <h3 className="mb-1.5 line-clamp-2 min-h-[2.4em] text-sm font-semibold text-content-primary hover:text-primary">
             {product.name}
           </h3>

@@ -29,7 +29,7 @@ export function AppProviders({
       <CurrencyProvider>
         <ThemeProvider role={role}>
           <ToastProvider>
-            <NotificationProvider userId={userId}>
+            <NotificationProvider userId={userId} role={role}>
               <CartProvider userId={userId}>{children}</CartProvider>
             </NotificationProvider>
           </ToastProvider>

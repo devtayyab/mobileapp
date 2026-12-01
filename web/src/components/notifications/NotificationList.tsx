@@ -44,13 +44,6 @@ function localeFor(code: string) {
   }
 }
 
-function routeFor(notification: Notification): string | null {
-  const payload = (notification.payload ?? {}) as { order_id?: string; product_id?: string };
-  if (payload.order_id) return '/orders';
-  if (payload.product_id) return `/product/${payload.product_id}`;
-  return null;
-}
-
 function localizeNotificationText(
   title: string,
   message: string,
@@ -187,7 +180,7 @@ function localizeNotificationText(
 }
 
 export function NotificationList() {
-  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
+  const { notifications, unreadCount, markAsRead, markAllAsRead, hrefFor } = useNotifications();
   const { t, language } = useLanguage();
   const router = useRouter();
 
@@ -196,7 +189,7 @@ export function NotificationList() {
   const open = (notification: Notification) => {
     if (!notification.is_read) void markAsRead(notification.id);
 
-    const href = routeFor(notification);
+    const href = hrefFor(notification);
     if (href) router.push(href);
   };
 

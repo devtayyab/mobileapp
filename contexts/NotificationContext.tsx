@@ -29,6 +29,22 @@ type NotificationContextType = {
 
 const NotificationContext = createContext<NotificationContextType | undefined>(undefined);
 
+/**
+ * Where an order notification should open, by who is reading it: a supplier's
+ * "new order" is the order they have to fulfil, an admin's is the back-office
+ * list, and everything else is the buyer's own orders tab.
+ */
+export function orderRouteFor(
+  notif: { type: string; payload: any },
+  role: string | null | undefined
+): string {
+  if (notif.type === 'new_order' || notif.type === 'payout') {
+    if (role === 'supplier') return `/supplier/orders/${notif.payload.order_id}`;
+    if (role === 'admin') return '/admin/orders';
+  }
+  return '/(tabs)/orders';
+}
+
 export function NotificationProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [notifications, setNotifications] = useState<Notification[]>([]);
@@ -129,6 +145,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 function ToastItem({ toast, onDismiss }: { toast: Notification, onDismiss: () => void }) {
   const [slideAnim] = useState(new Animated.Value(-100));
   const { language } = useLanguage();
+  const { profile } = useAuth();
   const localized = localizeNotificationText(toast.title, toast.message, language.code);
 
   useEffect(() => {
@@ -158,7 +175,7 @@ function ToastItem({ toast, onDismiss }: { toast: Notification, onDismiss: () =>
     } else if (toast.type === 'new_message' || toast.type === 'chat') {
       router.push('/chat' as any);
     } else if (toast.payload?.order_id) {
-      router.push('/(tabs)/orders' as any);
+      router.push(orderRouteFor(toast, profile?.role) as any);
     } else if (toast.payload?.product_id) {
       router.push(`/product/${toast.payload.product_id}` as any);
     }

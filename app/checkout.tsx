@@ -525,40 +525,8 @@ export default function CheckoutScreen() {
         })
       );
 
-      // Notify suppliers for their items in this order
-      const supplierIds = Array.from(
-        new Set(
-          orderItems
-            .map((it: any) => it.supplier_id)
-            .filter((id: any): id is string => typeof id === 'string' && id.length > 0)
-        )
-      );
-
-      for (const suppId of supplierIds) {
-        try {
-          const { data: suppRow } = await supabase
-            .from('suppliers')
-            .select('user_id')
-            .eq('id', suppId)
-            .maybeSingle();
-
-          const supplierUserId = suppRow?.user_id;
-          if (supplierUserId) {
-            await supabase.from('notifications').insert({
-              user_id: supplierUserId,
-              title: 'New Order Received',
-              message: `You have received a new order (${orderNumber})! Please review and prepare fulfillment.`,
-              type: 'new_order',
-              payload: {
-                order_id: order.id,
-                order_number: orderNumber,
-              },
-            });
-          }
-        } catch (suppErr) {
-          console.error('Failed to dispatch supplier notification:', suppErr);
-        }
-      }
+      // Suppliers are notified by the database when the line items land
+      // (trigger `on_new_order_items_notify_suppliers`).
 
       await supabase.from('payments').insert({
         order_id: order.id,

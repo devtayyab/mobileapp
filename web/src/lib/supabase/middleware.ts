@@ -66,9 +66,21 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
+  /*
+    `getSession()` reads the session cookie and only goes to the network when
+    the access token needs refreshing. `getUser()` here cost a round trip to
+    Supabase Auth on EVERY request — every page navigation and every link
+    prefetch — before the page even started rendering.
+
+    This is only the coarse "signed in at all?" gate for redirects, so the
+    cookie is enough. The real checks are untouched: each protected page calls
+    requireRole() (which verifies the user with Supabase) and every query is
+    still subject to row-level security.
+  */
   const {
-    data: { user },
-  } = await supabase.auth.getUser();
+    data: { session },
+  } = await supabase.auth.getSession();
+  const user = session !== null;
 
   const { pathname } = request.nextUrl;
 
