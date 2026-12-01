@@ -123,7 +123,7 @@ export function ShipmentForm({
       if (writeError) throw new Error(writeError.message);
 
       // Advance the order itself only while it is still pre-fulfilment.
-      if (orderStatus === 'pending' || orderStatus === 'processing') {
+      if (orderStatus === 'pending' || orderStatus === 'processing' || orderStatus === 'confirmed') {
         // `update_order_status_from_shipment` is not in the generated Functions
         // map in @/types/database (shared file — cannot be edited here).
         const rpcClient = supabase as unknown as {
