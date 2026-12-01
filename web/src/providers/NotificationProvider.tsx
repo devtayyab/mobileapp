@@ -4,7 +4,8 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useToast, type ToastKind } from './ToastProvider';
-import type { Notification } from '@/types/database';
+import { notificationHref } from '@/lib/notification-route';
+import type { Notification, Role } from '@/types/database';
 
 /** Mirrors contexts/NotificationContext.tsx: latest 50 + realtime INSERT stream. */
 type NotificationContextValue = {
@@ -14,27 +15,27 @@ type NotificationContextValue = {
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
   refresh: () => Promise<void>;
+  /** Role-aware destination for a notification; null when it has none. */
+  hrefFor: (n: Notification) => string | null;
 };
 
 const NotificationContext = createContext<NotificationContextValue | undefined>(undefined);
 
 export function NotificationProvider({
   userId,
+  role = null,
   children,
 }: {
   userId: string | null;
+  role?: Role | null;
   children: ReactNode;
 }) {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const { toast } = useToast();
   const router = useRouter();
 
-  const routeFor = useCallback((n: Notification) => {
-    const payload = (n.payload ?? {}) as { order_id?: string; product_id?: string };
-    if (payload.order_id) return '/orders';
-    if (payload.product_id) return `/product/${payload.product_id}`;
-    return '/notifications';
-  }, []);
+  const hrefFor = useCallback((n: Notification) => notificationHref(n, role), [role]);
+  const routeFor = useCallback((n: Notification) => hrefFor(n) ?? '/notifications', [hrefFor]);
 
   const refresh = useCallback(async () => {
     if (!userId) {
@@ -162,6 +163,7 @@ export function NotificationProvider({
         markAsRead,
         markAllAsRead,
         refresh,
+        hrefFor,
       }}
     >
       {children}

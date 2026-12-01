@@ -171,6 +171,8 @@ export function SimilarProducts({
                     {item.image_url ? (
                       /* eslint-disable-next-line @next/next/no-img-element */
                       <img
+                        loading="lazy"
+                        decoding="async"
                         src={item.image_url}
                         alt={item.name}
                         className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105"

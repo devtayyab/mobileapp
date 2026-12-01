@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { PackageSearch, SlidersHorizontal } from 'lucide-react';
 import { ProductCard, type ProductCardData } from '@/components/ProductCard';
 import { Button, EmptyState, SearchInput } from '@/components/ui';
@@ -119,25 +119,15 @@ export function ShopBrowser({
       >
         {filtered.length > 0 ? (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            <AnimatePresence mode="popLayout">
-              {filtered.map((product, i) => (
-                <motion.div
-                  key={product.id}
-                  layout
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.96 }}
-                  transition={{
-                    delay: Math.min(i * 0.05, 0.3),
-                    type: 'spring',
-                    stiffness: 240,
-                    damping: 24,
-                  }}
-                >
-                  <ProductCard product={product} isB2B={isB2B} />
-                </motion.div>
-              ))}
-            </AnimatePresence>
+            {/*
+              Plain grid on purpose. Each card used to be a framer-motion
+              `layout` node inside AnimatePresence: with up to 200 products,
+              every keystroke in the search box made the browser measure and
+              animate every card, which froze the page.
+            */}
+            {filtered.map((product) => (
+              <ProductCard key={product.id} product={product} isB2B={isB2B} />
+            ))}
           </div>
         ) : (
           <EmptyState

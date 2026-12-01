@@ -2,7 +2,8 @@ import { View, Text, StyleSheet, FlatList, TouchableOpacity, ActivityIndicator }
 import { router } from 'expo-router';
 import { Bell, ShoppingBag, Truck, Info, ArrowLeft, CheckCircle2, MessageSquare } from 'lucide-react-native';
 import { useMemo } from 'react';
-import { useNotifications } from '@/contexts/NotificationContext';
+import { useNotifications, orderRouteFor } from '@/contexts/NotificationContext';
+import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import { localizeNotificationText } from '@/lib/localize-notification';
@@ -13,6 +14,7 @@ export default function NotificationsScreen() {
   const styles = useMemo(() => createStyles(Colors), [Colors]);
   const { notifications, markAsRead, markAllAsRead } = useNotifications();
   const { t, language } = useLanguage();
+  const { profile } = useAuth();
 
   const getIcon = (type: string) => {
     switch (type) {
@@ -33,7 +35,7 @@ export default function NotificationsScreen() {
     } else if (notif.type === 'new_message' || notif.type === 'chat') {
       router.push('/chat' as any);
     } else if (notif.payload?.order_id) {
-      router.push('/(tabs)/orders' as any);
+      router.push(orderRouteFor(notif, profile?.role) as any);
     } else if (notif.payload?.product_id) {
       router.push(`/product/${notif.payload.product_id}` as any);
     }

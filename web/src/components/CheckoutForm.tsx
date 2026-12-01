@@ -647,34 +647,9 @@ function CheckoutInner({
       const { error: itemsError } = await supabase.from('order_items').insert(orderItems);
       if (itemsError) throw new Error(itemsError.message);
 
-      // Immediately notify each supplier whose products were ordered
-      try {
-        const uniqueSupplierIds = Array.from(
-          new Set(orderItems.map((i) => i.supplier_id).filter(Boolean))
-        );
-        for (const suppId of uniqueSupplierIds) {
-          const { data: supp } = await supabase
-            .from('suppliers')
-            .select('user_id, business_name')
-            .eq('id', suppId)
-            .maybeSingle();
-
-          if (supp?.user_id) {
-            const itemsForSupplier = orderItems.filter((i) => i.supplier_id === suppId);
-            const itemNames = itemsForSupplier.map((i) => `${i.product_name} (x${i.quantity})`).join(', ');
-
-            await supabase.from('notifications').insert({
-              user_id: supp.user_id,
-              title: 'New Order Received',
-              message: `Order #${orderNumber} received for: ${itemNames.length > 80 ? `${itemNames.slice(0, 77)}...` : itemNames}`,
-              type: 'new_order',
-              payload: { order_id: order.id, order_number: orderNumber },
-            });
-          }
-        }
-      } catch (notifyErr) {
-        console.error('Failed to notify suppliers of new order:', notifyErr);
-      }
+      // Suppliers are notified by the database itself when the line items land
+      // (trigger `on_new_order_items_notify_suppliers`), so it cannot be skipped
+      // by a closed tab or blocked by the buyer's row-level permissions.
 
       /*
        * From here on the card is already charged and the order + line items

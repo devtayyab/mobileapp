@@ -74,7 +74,7 @@ export function CategoryStrip({ categories }: { categories: StripCategory[] }) {
                 >
                   {image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={image} alt="" className="h-full w-full object-cover" />
+                    <img loading="lazy" decoding="async" src={image} alt="" className="h-full w-full object-cover" />
                   ) : (
                     <span className="text-2xl font-extrabold" style={{ color: tint.text }}>
                       {category.name.charAt(0).toUpperCase()}
