@@ -149,7 +149,7 @@ export default function SupplierOrderDetail() {
       }
 
       // Also update order status if it's currently processing/pending
-      if (order.status === 'processing' || order.status === 'pending') {
+      if (order.status === 'processing' || order.status === 'pending' || order.status === 'confirmed') {
         const { error } = await supabase.rpc('update_order_status_from_shipment', {
           p_order_id: orderId,
           p_status: 'shipped'
