@@ -70,11 +70,17 @@ export default function RegisterScreen() {
 
     setLoading(true);
     const fullPhone = `${countryCode}${phone.replace(/^0+/, '')}`;
-    const { error } = await signUp(email, fullPhone, password, role, name.trim());
+    const { error, needsEmailConfirmation } = await signUp(email, fullPhone, password, role, name.trim());
     setLoading(false);
 
     if (error) {
       Alert.alert(t.registrationFailed, error.message);
+    } else if (needsEmailConfirmation) {
+      Alert.alert(
+        'Check your email',
+        'We sent a confirmation link to your email. Open it to activate your account, then sign in.',
+        [{ text: 'OK', onPress: () => router.push('/(auth)/login') }]
+      );
     } else {
       router.push('/(auth)/login');
     }

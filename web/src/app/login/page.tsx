@@ -42,7 +42,17 @@ export default function LoginPage() {
   }, [countdown]);
 
   useEffect(() => {
-    if (searchParams.get('pending_supplier')) {
+    const pendingSupplierNote = searchParams.get('pending_supplier')
+      ? ' Your supplier account is pending review and approval by the super admin.'
+      : '';
+
+    if (searchParams.get('confirm_email')) {
+      setSuccess(
+        `Account created! We sent a confirmation link to your email — open it to activate your account, then sign in.${pendingSupplierNote}`
+      );
+    } else if (searchParams.get('confirmed')) {
+      setSuccess('Your email is confirmed. You can sign in now.');
+    } else if (searchParams.get('pending_supplier')) {
       setSuccess('Supplier account created! Your account is pending review and approval by the super admin.');
     }
   }, [searchParams]);

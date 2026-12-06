@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, MessageSquare, Shield, ShoppingBag, User, Users } from 'lucide-react';
+import { Building2, MessageSquare, Shield, ShoppingBag, Trash2, User, Users } from 'lucide-react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { useToast } from '@/providers/ToastProvider';
@@ -58,6 +58,8 @@ export function AdminUsersTable({
   const [pendingAdminRole, setPendingAdminRole] = useState<AdminUserRow | null>(null);
   const [updating, setUpdating] = useState(false);
   const [startingChat, setStartingChat] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<AdminUserRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -129,6 +131,35 @@ export function AdminUsersTable({
     toast({
       title: 'Role updated',
       message: `${user.full_name ?? user.email} is now ${ROLE_META[next].label}.`,
+      kind: 'success',
+    });
+    // Tab counts come from server-side exact counts, so refresh them.
+    router.refresh();
+  };
+
+  /**
+   * Permanently removes the account through the admin-only `admin_delete_user`
+   * RPC (migration 20261206000000). The database refuses the caller's own id.
+   */
+  const deleteUser = async (user: AdminUserRow) => {
+    setDeleting(true);
+
+    const supabase = createClient();
+    const { error } = await supabase.rpc('admin_delete_user', { p_user_id: user.id });
+
+    setDeleting(false);
+
+    if (error) {
+      toast({ title: 'Could not delete user', message: error.message, kind: 'error' });
+      return;
+    }
+
+    setUsers((prev) => prev.filter((u) => u.id !== user.id));
+    setPendingDelete(null);
+    setSelected(null);
+    toast({
+      title: 'User deleted',
+      message: `${user.full_name ?? user.email} has been removed.`,
       kind: 'success',
     });
     // Tab counts come from server-side exact counts, so refresh them.
@@ -277,6 +308,20 @@ export function AdminUsersTable({
           >
             <MessageSquare size={15} />
           </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="text-error"
+            aria-label={`Delete ${u.full_name ?? u.email}`}
+            title={u.id === viewerId ? 'You cannot delete your own account here' : 'Delete user'}
+            disabled={deleting || u.id === viewerId}
+            onClick={(e) => {
+              e.stopPropagation();
+              setPendingDelete(u);
+            }}
+          >
+            <Trash2 size={15} />
+          </Button>
         </div>
       ),
     },
@@ -379,9 +424,35 @@ export function AdminUsersTable({
               <MessageSquare size={17} />
               Message User
             </Button>
+
+            <Button
+              fullWidth
+              variant="outline"
+              className="border-error text-error"
+              disabled={deleting || selected.id === viewerId}
+              onClick={() => setPendingDelete(selected)}
+            >
+              <Trash2 size={17} />
+              Delete User
+            </Button>
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={pendingDelete != null}
+        onClose={() => setPendingDelete(null)}
+        onConfirm={() => pendingDelete && void deleteUser(pendingDelete)}
+        title="Delete User"
+        message={`Permanently delete ${
+          pendingDelete?.full_name ?? pendingDelete?.email ?? 'this user'
+        }? Their account${
+          pendingDelete?.role === 'supplier' ? ', supplier profile and products' : ''
+        } will be removed and they will no longer be able to sign in. Past orders are kept. This cannot be undone.`}
+        confirmLabel="Delete User"
+        destructive
+        loading={deleting}
+      />
 
       <ConfirmDialog
         open={pendingAdminRole != null}

@@ -178,13 +178,29 @@ export function RegisterForm() {
       email,
       password,
       options: {
-        data: { full_name: name.trim(), phone: fullPhone },
+        // role / name / phone are applied by the `handle_new_user` trigger
+        // (migration 20261206001000), so they survive "Confirm email" being on.
+        data: { full_name: name.trim(), phone: fullPhone, role },
+        emailRedirectTo: `${window.location.origin}/auth/confirm?next=${encodeURIComponent(
+          '/login?confirmed=1'
+        )}`,
       },
     });
 
     if (signUpError || !data.user) {
       setLoading(false);
       setError(signUpError?.message ?? (t.registrationFailed ?? 'Registration Failed'));
+      return;
+    }
+
+    // "Confirm email" is on: there is no session yet, so the profile writes
+    // below would be rejected. The trigger has already stored everything.
+    if (!data.session) {
+      setLoading(false);
+      router.push(
+        role === 'supplier' ? '/login?confirm_email=1&pending_supplier=1' : '/login?confirm_email=1'
+      );
+      router.refresh();
       return;
     }
 

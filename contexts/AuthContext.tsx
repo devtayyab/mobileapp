@@ -12,7 +12,7 @@ type AuthContextType = {
   signIn: (identifier: string, password: string) => Promise<{ data: any; error: any }>;
   signInWithOtp: (phone: string) => Promise<{ data: any; error: any }>;
   verifyOtp: (phone: string, token: string) => Promise<{ data: any; error: any }>;
-  signUp: (email: string, phone: string, password: string, role?: 'customer' | 'b2b' | 'supplier', name?: string) => Promise<{ error: any }>;
+  signUp: (email: string, phone: string, password: string, role?: 'customer' | 'b2b' | 'supplier', name?: string) => Promise<{ error: any; needsEmailConfirmation?: boolean }>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<{ error: any }>;
   refreshProfile: () => Promise<void>;
@@ -180,9 +180,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email,
       password,
       options: {
-        data: { full_name: name || '', phone },
+        // role / name / phone are applied by the `handle_new_user` trigger
+        // (migration 20261206001000), so they survive "Confirm email" being on.
+        data: { full_name: name || '', phone, role },
       },
     });
+
+    // "Confirm email" is on: no session yet, so the profile update below would
+    // be rejected. The trigger has already stored everything.
+    if (data.user && !error && !data.session) {
+      return { error, needsEmailConfirmation: true };
+    }
 
     if (data.user && !error) {
       const updateData: any = { role };
