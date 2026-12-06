@@ -235,6 +235,17 @@ body > .skiptranslate {
   display: none !important;
 }
 
+/* Google Translate's "translating…" spinner, which it pins to the top-left
+   corner of the page while it works. Class names are Google's own (obfuscated
+   in current builds, `goog-te-spinner-pos` in older ones). */
+.VIpgJd-ZVi9od-aZ2wEe-wOHMyf,
+.VIpgJd-ZVi9od-aZ2wEe-OiiCO,
+.VIpgJd-ZVi9od-aZ2wEe,
+.goog-te-spinner-pos {
+  display: none !important;
+  visibility: hidden !important;
+}
+
 .skiptranslate iframe {
   display: none !important;
 }

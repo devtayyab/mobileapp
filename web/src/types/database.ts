@@ -548,6 +548,11 @@ export type Database = {
         Args: Record<string, never>;
         Returns: undefined;
       };
+      /** Admin-only: deletes another user's account (admin users page). */
+      admin_delete_user: {
+        Args: { p_user_id: string };
+        Returns: undefined;
+      };
     };
     Enums: {};
     CompositeTypes: {};

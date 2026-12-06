@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '@/lib/supabase';
 import {
   ArrowLeft, Search, Users, ShoppingBag, Building2, User,
-  Mail, Calendar, ChevronDown, RefreshCw, Shield, Edit, MessageSquare
+  Mail, Calendar, ChevronDown, RefreshCw, Shield, Edit, MessageSquare, Trash2
 } from 'lucide-react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
@@ -52,6 +52,12 @@ export default function AdminUsersScreen() {
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [updatingRole, setUpdatingRole] = useState(false);
+  const [deletingUser, setDeletingUser] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => setCurrentUserId(data.user?.id ?? null));
+  }, []);
 
   const fetchUsers = useCallback(async () => {
     let query = supabase
@@ -117,6 +123,34 @@ export default function AdminUsersScreen() {
       Alert.alert('Error', error.message);
     }
     setUpdatingRole(false);
+  };
+
+  // Uses the admin-only `admin_delete_user` RPC (migration 20261206000000).
+  const confirmDeleteUser = (target: UserProfile) => {
+    Alert.alert(
+      'Delete User',
+      `Permanently delete ${target.full_name || target.email}? Their account${
+        target.role === 'supplier' ? ', supplier profile and products' : ''
+      } will be removed and they will no longer be able to sign in. Past orders are kept. This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete User', style: 'destructive', onPress: () => doDeleteUser(target) },
+      ]
+    );
+  };
+
+  const doDeleteUser = async (target: UserProfile) => {
+    setDeletingUser(true);
+    const { error } = await supabase.rpc('admin_delete_user', { p_user_id: target.id });
+    setDeletingUser(false);
+
+    if (error) {
+      Alert.alert('Could not delete user', error.message);
+      return;
+    }
+
+    setSelectedUser(null);
+    fetchUsers();
   };
 
   const startChat = async (targetUserId: string) => {
@@ -354,6 +388,23 @@ export default function AdminUsersScreen() {
                   </View>
                 </TouchableOpacity>
 
+                {selectedUser.id !== currentUserId && (
+                  <TouchableOpacity
+                    style={[styles.cancelBtn, styles.deleteBtn]}
+                    onPress={() => confirmDeleteUser(selectedUser)}
+                    disabled={deletingUser}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                      {deletingUser ? (
+                        <ActivityIndicator size="small" color="#DC2626" />
+                      ) : (
+                        <Trash2 size={18} color="#DC2626" />
+                      )}
+                      <Text style={[styles.cancelBtnText, { color: '#DC2626' }]}>Delete User</Text>
+                    </View>
+                  </TouchableOpacity>
+                )}
+
                 <TouchableOpacity style={styles.cancelBtn} onPress={() => setSelectedUser(null)}>
                   <Text style={styles.cancelBtnText}>Cancel</Text>
                 </TouchableOpacity>
@@ -483,4 +534,7 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     backgroundColor: Colors.background.primary, borderRadius: 14, padding: 15, alignItems: 'center',
   },
   cancelBtnText: { fontSize: 15, fontWeight: '600', color: Colors.text.primary },
+  deleteBtn: {
+    backgroundColor: Colors.background.secondary, borderWidth: 1.5, borderColor: '#DC2626', marginBottom: 12,
+  },
 });
