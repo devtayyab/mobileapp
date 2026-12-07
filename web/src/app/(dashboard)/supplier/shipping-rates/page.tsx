@@ -6,6 +6,7 @@ import {
   ShippingRatesTable,
   type CountryShippingRate,
 } from '@/components/supplier/ShippingRatesTable';
+import { ShippingDestinationsCard } from '@/components/supplier/ShippingDestinationsCard';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,6 +16,7 @@ export const dynamic = 'force-dynamic';
  * Lists every active `countries` row joined against the supplier's own
  * `supplier_shipping_rates` rows, so unconfigured destinations are visible and
  * priceable. Columns are `shipping_charge` + `delivery_time_days` + `is_active`.
+ * Above the rates sits the destinations card (worldwide vs selected countries).
  */
 export default async function SupplierShippingRatesPage() {
   const { user } = await requireRole(['supplier', 'admin']);
@@ -39,7 +41,7 @@ export default async function SupplierShippingRatesPage() {
     );
   }
 
-  const [{ data: countries }, { data: rateRows }] = await Promise.all([
+  const [{ data: countries }, { data: rateRows }, scopeRes] = await Promise.all([
     // `countries.is_active` is `boolean DEFAULT true` with no NOT NULL, so a
     // NULL row is active-by-default — `.eq(true)` would hide a destination the
     // supplier still needs to price.
@@ -52,7 +54,17 @@ export default async function SupplierShippingRatesPage() {
       .from('supplier_shipping_rates')
       .select('id, country_id, shipping_charge, delivery_time_days, is_active')
       .eq('supplier_id', supplier.id),
+    // Separate from the profile lookup above on purpose: until migration
+    // 20261207000000 is applied these columns do not exist, and that must not
+    // take the whole page down — the card just reports itself unavailable.
+    supabase
+      .from('suppliers')
+      .select('ships_worldwide, ship_to_country_ids')
+      .eq('id', supplier.id)
+      .maybeSingle(),
   ]);
+
+  const scope = scopeRes.error ? null : scopeRes.data;
 
   const byCountry = new Map((rateRows ?? []).map((r) => [r.country_id, r]));
 
@@ -73,6 +85,13 @@ export default async function SupplierShippingRatesPage() {
   return (
     <div className="space-y-5">
       <Header />
+      <ShippingDestinationsCard
+        supplierId={supplier.id}
+        countries={(countries ?? []).map((c) => ({ id: c.id, name: c.name, code: c.code }))}
+        available={scope != null}
+        initialShipsWorldwide={scope?.ships_worldwide !== false}
+        initialCountryIds={scope?.ship_to_country_ids ?? []}
+      />
       <ShippingRatesTable supplierId={supplier.id} rates={rates} />
     </div>
   );
@@ -85,7 +104,7 @@ function Header() {
         Shipping Rates
       </h1>
       <p className="mt-0.5 text-md text-content-tertiary">
-        Per-country shipping charges and estimated delivery times
+        Where you ship, per-country charges and estimated delivery times
       </p>
     </div>
   );

@@ -10,7 +10,7 @@
  */
 
 import { motion } from 'framer-motion';
-import { Clock, Package, Truck } from 'lucide-react';
+import { AlertTriangle, Clock, Package, Truck } from 'lucide-react';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { useCurrency } from '@/providers/CurrencyProvider';
 import { getVariantsForProduct } from '@/lib/cart-variants';
@@ -21,8 +21,11 @@ export function SupplierPackageList({
   currency,
   unitPrice,
   calculating,
+  destinationName,
 }: {
   packages: SupplierPackage[];
+  /** Name of the chosen destination country, for the "does not ship" notice. */
+  destinationName?: string;
   currency?: string;
   unitPrice: (row: SupplierPackage['items'][number]) => number;
   calculating: boolean;
@@ -37,7 +40,11 @@ export function SupplierPackageList({
           key={pkg.supplierId}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0, transition: { delay: index * 0.05 } }}
-          className="rounded-xl border border-edge-light bg-surface-page p-3.5"
+          className={
+            pkg.shipsToDestination
+              ? 'rounded-xl border border-edge-light bg-surface-page p-3.5'
+              : 'rounded-xl border border-error bg-surface-page p-3.5'
+          }
         >
           <div className="mb-2 flex items-center gap-1.5">
             <Package size={15} className="shrink-0 text-primary" />
@@ -103,6 +110,16 @@ export function SupplierPackageList({
               );
             })}
           </ul>
+
+          {!pkg.shipsToDestination && (
+            <div className="mt-2.5 flex items-start gap-2 rounded-lg bg-error-light/40 px-3 py-2 text-sm font-bold text-error-dark">
+              <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+              <span>
+                {pkg.supplierName} does not ship to {destinationName ?? 'this country'}. Remove
+                these items or choose another destination.
+              </span>
+            </div>
+          )}
 
           <div className="mt-2.5 flex items-center justify-between gap-3 border-t border-edge-light pt-2.5">
             <span className="flex items-center gap-1.5 text-sm font-bold text-content-tertiary">

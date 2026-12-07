@@ -27,6 +27,8 @@ export type SupplierPackage = {
   deliveryDays: number | null;
   /** true when a `supplier_shipping_rates` row matched the destination country. */
   hasRate: boolean;
+  /** false when the supplier does not ship to the chosen destination country. */
+  shipsToDestination: boolean;
 };
 
 export type ShippingAddress = {

@@ -39,8 +39,7 @@ export function ProductSummary({
   // Mobile: `profile?.role === 'b2b' && product.b2b_price ? b2b_price : b2c_price`
   const hasB2BPrice = isB2B && b2bPrice != null && b2bPrice > 0;
   const price = hasB2BPrice ? (b2bPrice as number) : b2cPrice;
-  // Only strike the retail price through when the wholesale price is a discount.
-  const showStruckThrough = hasB2BPrice && (b2bPrice as number) < b2cPrice;
+  // Wholesale buyers see the wholesale price only — the retail price is not shown to them.
 
   const outOfStock = stockQuantity <= 0;
   const isLowStock = stockQuantity > 0 && stockQuantity < 10;
@@ -89,12 +88,6 @@ export function ProductSummary({
           <span className="inline-flex items-center gap-1 rounded bg-surface-tint px-2 py-1 text-xs font-extrabold text-secondary">
             <Tag size={12} />
             {t.wholesalePrice ?? 'Wholesale Price'}
-          </span>
-        )}
-
-        {showStruckThrough && (
-          <span className="text-xl text-content-tertiary line-through">
-            {formatPrice(b2cPrice)}
           </span>
         )}
       </div>

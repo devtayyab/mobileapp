@@ -440,11 +440,6 @@ export default function ProductDetail() {
                 <Text style={styles.wholesaleTagText}>{t.wholesalePrice}</Text>
               </View>
             )}
-            {isB2B && product.b2b_price && (
-              <Text style={styles.originalPrice}>
-                {formatPrice(product.b2c_price)}
-              </Text>
-            )}
           </View>
 
           <View style={styles.supplierCard}>
@@ -814,7 +809,6 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     backgroundColor: 'rgba(0, 168, 107, 0.15)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
   },
   wholesaleTagText: { fontSize: 11, fontWeight: '700', color: Colors.secondary },
-  originalPrice: { fontSize: 16, color: Colors.text.tertiary, textDecorationLine: 'line-through' },
   supplierCard: {
     backgroundColor: Colors.background.secondary, borderRadius: 14, padding: 14, marginBottom: 16,
     borderWidth: 1, borderColor: Colors.border.medium,

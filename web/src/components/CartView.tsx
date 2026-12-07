@@ -7,7 +7,7 @@
  *  - line rows with product image / name / unit price / per-line subtotal
  *  - quantity +/- with a hard stock limit guard (mobile alerts, we toast)
  *  - remove line
- *  - B2B wholesale savings total: sum((b2c_price - b2b_price) * qty)
+ *  - Each buyer sees one price only (wholesale for B2B, retail otherwise)
  *  - guest sign-in prompt (never an error), empty state, checkout CTA
  *
  * `cart_items` is the source of truth; mutations go through CartProvider so the
@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, ShoppingBag, Tag, Trash2 } from 'lucide-react';
+import { ArrowRight, ShoppingBag, Trash2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useCart } from '@/providers/CartProvider';
 import { useCurrency } from '@/providers/CurrencyProvider';
@@ -123,16 +123,6 @@ export default function CartView({
     [rows, priceOf]
   );
 
-  /** Wholesale savings only apply to b2b pricing, exactly as on mobile. */
-  const savings = useMemo(() => {
-    if (!isB2B) return 0;
-    return rows.reduce((sum, row) => {
-      const p = row.products;
-      if (!p?.b2b_price) return sum;
-      return sum + (p.b2c_price - p.b2b_price) * row.quantity;
-    }, 0);
-  }, [rows, isB2B]);
-
   const handleQuantity = async (row: CartRow, next: number) => {
     if (next < 1) return;
 
@@ -227,8 +217,6 @@ export default function CartView({
               const unitPrice = priceOf(row);
               const image = imageOf(row);
               const stock = row.products?.stock_quantity ?? 0;
-              const showStrike =
-                isB2B && row.products?.b2b_price != null && row.products.b2b_price < row.products.b2c_price;
 
               const variants = getVariantsForProduct(row.product_id);
               const primaryVariant = variants[0];
@@ -302,14 +290,7 @@ export default function CartView({
                       </div>
                     )}
 
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-2xl font-extrabold text-secondary">{formatPrice(unitPrice)}</span>
-                      {showStrike && (
-                        <span className="text-xs font-bold text-content-tertiary line-through">
-                          {formatPrice(row.products!.b2c_price)}
-                        </span>
-                      )}
-                    </div>
+                    <span className="text-2xl font-extrabold text-secondary">{formatPrice(unitPrice)}</span>
 
                     <p className="text-sm text-content-tertiary">
                       {t.subtotal ?? 'Subtotal'}:{' '}
@@ -351,18 +332,6 @@ export default function CartView({
           animate={{ opacity: 1, y: 0 }}
           className="flex flex-col gap-2.5 rounded-2xl border border-edge bg-surface p-5 lg:sticky lg:top-6"
         >
-          {savings > 0 && (
-            <div className="flex items-center gap-1.5 rounded-md bg-success/10 px-3 py-2.5">
-              <Tag size={14} className="shrink-0 text-success" />
-              <p className="text-base font-bold text-success">
-                {(t.wholesaleSavings ?? 'Wholesale savings: ${count}').replace(
-                  '${count}',
-                  formatPrice(savings)
-                )}
-              </p>
-            </div>
-          )}
-
           <div className="flex items-center justify-between">
             <span className="text-md text-content-tertiary">
               {(t.subtotalCount ?? 'Subtotal ({count} items)').replace('{count}', String(rows.length))}
