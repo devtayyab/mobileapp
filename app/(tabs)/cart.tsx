@@ -7,7 +7,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
 import { router } from 'expo-router';
-import { Trash2, Plus, Minus, ShoppingBag, ArrowRight, Tag } from 'lucide-react-native';
+import { Trash2, Plus, Minus, ShoppingBag, ArrowRight } from 'lucide-react-native';
 import { useCurrency } from '@/contexts/CurrencyContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
@@ -90,18 +90,6 @@ export default function CartScreen() {
 
   const calculateTotal = () =>
     cartItems.reduce((sum, item) => sum + getPrice(item) * item.quantity, 0);
-
-  const calculateSavings = () => {
-    if (profile?.role !== 'b2b') return 0;
-    return cartItems.reduce((sum, item) => {
-      const savings = item.products.b2b_price
-        ? (item.products.b2c_price - item.products.b2b_price) * item.quantity
-        : 0;
-      return sum + savings;
-    }, 0);
-  };
-
-  const savings = calculateSavings();
 
   const renderCartItem = ({ item }: { item: CartItem }) => {
     const imageUrl = getProductImage(item);
@@ -197,12 +185,6 @@ export default function CartScreen() {
             showsVerticalScrollIndicator={false}
           />
           <View style={styles.footer}>
-            {savings > 0 && (
-              <View style={[styles.savingsRow, language.rtl && { flexDirection: 'row-reverse' }]}>
-                <Tag size={14} color="#059669" />
-                <Text style={styles.savingsText}>{t.wholesaleSavings.replace('${count}', formatPrice(savings))}</Text>
-              </View>
-            )}
             <View style={[styles.summaryRow, language.rtl && { flexDirection: 'row-reverse' }]}>
               <Text style={styles.summaryLabel}>{t.subtotalCount.replace('{count}', cartItems.length.toString())}</Text>
               <Text style={styles.summaryValue}>{formatPrice(calculateTotal())}</Text>
@@ -297,11 +279,6 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     borderTopColor: Colors.border.medium,
     gap: 10,
   },
-  savingsRow: {
-    flexDirection: 'row', alignItems: 'center', gap: 6,
-    backgroundColor: 'rgba(0, 168, 107, 0.1)', padding: 10, borderRadius: 10,
-  },
-  savingsText: { fontSize: 13, fontWeight: '600', color: Colors.secondary },
   summaryRow: {
     flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
   },

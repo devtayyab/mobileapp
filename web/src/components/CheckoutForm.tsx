@@ -50,6 +50,7 @@ import {
   type SupplierRateMap,
 } from '@/components/checkout/types';
 import type { Country } from '@/types/database';
+import { supplierShipsTo, type SupplierShippingScope } from '@shared/constants/ShippingRegions';
 
 const CART_SELECT = `
   id, product_id, quantity,
@@ -249,6 +250,8 @@ function CheckoutInner({
   const [errors, setErrors] = useState<Partial<Record<keyof ShippingAddress | 'country', string>>>({});
   const [countryId, setCountryId] = useState('');
   const [supplierRates, setSupplierRates] = useState<SupplierRateMap>({});
+  /** Per supplier: worldwide, or the list of countries they ship to. */
+  const [supplierScopes, setSupplierScopes] = useState<Record<string, SupplierShippingScope>>({});
   const [calculatingRates, setCalculatingRates] = useState(false);
   const [placing, setPlacing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -265,6 +268,45 @@ function CheckoutInner({
     () => countries.find((c) => c.id === countryId) ?? null,
     [countries, countryId]
   );
+
+  /* ── Where each supplier in the cart ships ───────────────────────────── */
+  useEffect(() => {
+    const supplierIds = [
+      ...new Set(cartItems.map((row) => row.products?.supplier_id).filter(Boolean)),
+    ] as string[];
+
+    if (supplierIds.length === 0) return;
+
+    let cancelled = false;
+
+    const run = async () => {
+      const supabase = createClient();
+      // Kept out of the cart query on purpose: if these columns are missing
+      // (migration 20261207000000 not applied) the error must not empty the
+      // cart — suppliers then simply count as shipping worldwide.
+      const { data, error: scopeError } = await supabase
+        .from('suppliers')
+        .select('id, ships_worldwide, ship_to_country_ids')
+        .in('id', supplierIds);
+
+      if (cancelled || scopeError) return;
+
+      const map: Record<string, SupplierShippingScope> = {};
+      (data ?? []).forEach((row) => {
+        map[row.id] = {
+          ships_worldwide: row.ships_worldwide,
+          ship_to_country_ids: row.ship_to_country_ids,
+        };
+      });
+      setSupplierScopes(map);
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cartItems]);
 
   /* ── Shipping rates per supplier for the chosen destination ──────────── */
   useEffect(() => {
@@ -342,6 +384,7 @@ function CheckoutInner({
           shippingFee: rate ? rate.charge : 0,
           deliveryDays: rate ? rate.deliveryDays : null,
           hasRate: Boolean(rate),
+          shipsToDestination: supplierShipsTo(supplierScopes[supplierId], selectedCountry?.id),
         };
         map.set(supplierId, pkg);
       }
@@ -355,7 +398,10 @@ function CheckoutInner({
     }
 
     return Array.from(map.values());
-  }, [cartItems, selectedCountry, supplierRates]);
+  }, [cartItems, selectedCountry, supplierRates, supplierScopes]);
+
+  /** Suppliers in the cart that do not deliver to the chosen country. */
+  const blockedPackages = packages.filter((pkg) => !pkg.shipsToDestination);
 
   const subtotal = cartItems.reduce((sum, row) => sum + unitPrice(row) * row.quantity, 0);
   const shippingFee = packages.reduce((sum, pkg) => sum + pkg.shippingFee, 0);
@@ -396,6 +442,14 @@ function CheckoutInner({
 
     if (!validate() || !selectedCountry) {
       setError('Please complete the shipping address and select a destination country.');
+      return;
+    }
+    if (blockedPackages.length > 0) {
+      setError(
+        `${blockedPackages.map((pkg) => pkg.supplierName).join(', ')} ${
+          blockedPackages.length === 1 ? 'does' : 'do'
+        } not ship to ${selectedCountry.name}. Remove those items from your cart or choose another destination country.`
+      );
       return;
     }
     if (!stripe || !elements) {
@@ -953,6 +1007,7 @@ function CheckoutInner({
             currency={currency}
             unitPrice={unitPrice}
             calculating={calculatingRates}
+            destinationName={selectedCountry?.name}
           />
 
           <OrderTotals

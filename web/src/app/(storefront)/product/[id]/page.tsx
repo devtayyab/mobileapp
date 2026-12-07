@@ -179,6 +179,7 @@ export default async function ProductDetailPage({
         currentProductId={product.id}
         categoryId={product.category_id}
         productName={product.name}
+        isB2B={isB2B}
       />
     </div>
   );

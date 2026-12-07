@@ -1,12 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, KeyboardAvoidingView, Platform, Switch } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, KeyboardAvoidingView, Platform, Switch, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft, Globe, Search, Edit2, CheckCircle2, DollarSign, X, AlertCircle } from 'lucide-react-native';
+import { ArrowLeft, Globe, Search, Edit2, CheckCircle2, DollarSign, X, AlertCircle, MapPin, ChevronRight, CheckSquare, Square } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/contexts/ThemeContext';
 import { useAuth } from '@/contexts/AuthContext';
 import type { Palette } from '@/constants/Colors';
+import { SHIPPING_REGIONS, regionOfCountry } from '@/constants/ShippingRegions';
 
 type Country = {
   id: string;
@@ -50,6 +51,18 @@ export default function SupplierShippingRates() {
   const [formDays, setFormDays] = useState('');
   const [formActive, setFormActive] = useState(true);
 
+  // Shipping destinations: worldwide, or only selected countries
+  // (suppliers.ships_worldwide / ship_to_country_ids, migration 20261207000000).
+  const [countries, setCountries] = useState<Country[]>([]);
+  const [scopeAvailable, setScopeAvailable] = useState(false);
+  const [shipsWorldwide, setShipsWorldwide] = useState(true);
+  const [shipToIds, setShipToIds] = useState<string[]>([]);
+  const [destModalVisible, setDestModalVisible] = useState(false);
+  const [draftWorldwide, setDraftWorldwide] = useState(true);
+  const [draftIds, setDraftIds] = useState<Set<string>>(new Set());
+  const [destSearch, setDestSearch] = useState('');
+  const [savingDest, setSavingDest] = useState(false);
+
   useEffect(() => {
     if (user?.id) {
       loadData();
@@ -83,6 +96,23 @@ export default function SupplierShippingRates() {
         .order('name');
         
       if (countriesError) throw countriesError;
+      setCountries((countriesData || []) as Country[]);
+
+      // Asked for separately so that a database without these columns yet
+      // still loads the rates below; the destinations row is then hidden.
+      const { data: scopeData, error: scopeError } = await supabase
+        .from('suppliers')
+        .select('ships_worldwide, ship_to_country_ids')
+        .eq('id', suppId)
+        .maybeSingle();
+
+      if (!scopeError && scopeData) {
+        setScopeAvailable(true);
+        setShipsWorldwide((scopeData as any).ships_worldwide !== false);
+        setShipToIds(((scopeData as any).ship_to_country_ids || []) as string[]);
+      } else {
+        setScopeAvailable(false);
+      }
 
       // Get supplier rates
       const { data: ratesData, error: ratesError } = await supabase
@@ -171,6 +201,69 @@ export default function SupplierShippingRates() {
     }
   };
 
+  const openDestinations = () => {
+    setDraftWorldwide(shipsWorldwide);
+    setDraftIds(new Set(shipToIds));
+    setDestSearch('');
+    setDestModalVisible(true);
+  };
+
+  const toggleDraftCountry = (id: string) => {
+    setDraftIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  };
+
+  // Ticks the whole region, or clears it when it is already fully ticked.
+  const toggleDraftRegion = (ids: string[]) => {
+    setDraftIds(prev => {
+      const next = new Set(prev);
+      const allOn = ids.every(id => next.has(id));
+      ids.forEach(id => (allOn ? next.delete(id) : next.add(id)));
+      return next;
+    });
+  };
+
+  const saveDestinations = async () => {
+    if (!supplierId) return;
+    if (!draftWorldwide && draftIds.size === 0) {
+      Alert.alert('Validation', 'Select at least one country, or switch to Worldwide.');
+      return;
+    }
+
+    setSavingDest(true);
+    const ids = Array.from(draftIds);
+    const { data, error } = await supabase
+      .from('suppliers')
+      .update({ ships_worldwide: draftWorldwide, ship_to_country_ids: ids } as any)
+      .eq('id', supplierId)
+      .select('id');
+    setSavingDest(false);
+
+    if (error || !data || data.length === 0) {
+      Alert.alert('Could not save destinations', error?.message || 'The change was not saved. Please try again.');
+      return;
+    }
+
+    setShipsWorldwide(draftWorldwide);
+    setShipToIds(ids);
+    setDestModalVisible(false);
+  };
+
+  const regionGroups = SHIPPING_REGIONS
+    .map(region => ({
+      ...region,
+      ids: countries.filter(c => regionOfCountry(c.code) === region.key).map(c => c.id),
+    }))
+    .filter(region => region.ids.length > 0);
+
+  const destCountries = countries.filter(c =>
+    c.name.toLowerCase().includes(destSearch.toLowerCase()) ||
+    c.code.toLowerCase().includes(destSearch.toLowerCase())
+  );
+
   const filteredRates = rates.filter(r => 
     r.name.toLowerCase().includes(search.toLowerCase()) || 
     r.code.toLowerCase().includes(search.toLowerCase())
@@ -190,6 +283,23 @@ export default function SupplierShippingRates() {
         <AlertCircle size={20} color={Colors.primary} />
         <Text style={styles.infoText}>Configure your shipping charges for each destination country to allow international buyers to place orders.</Text>
       </View>
+
+      {scopeAvailable && (
+        <TouchableOpacity style={styles.destRow} onPress={openDestinations} activeOpacity={0.7}>
+          <View style={styles.destIcon}>
+            {shipsWorldwide ? <Globe size={18} color={Colors.primary} /> : <MapPin size={18} color={Colors.primary} />}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.destTitle}>Shipping destinations</Text>
+            <Text style={styles.destValue}>
+              {shipsWorldwide
+                ? 'Worldwide'
+                : `${shipToIds.length} ${shipToIds.length === 1 ? 'country' : 'countries'} selected`}
+            </Text>
+          </View>
+          <ChevronRight size={20} color={Colors.text.tertiary} />
+        </TouchableOpacity>
+      )}
 
       <View style={styles.searchContainer}>
         <Search size={20} color={Colors.text.tertiary} style={styles.searchIcon} />
@@ -256,6 +366,110 @@ export default function SupplierShippingRates() {
           )}
         />
       )}
+
+      {/* Shipping destinations modal */}
+      <Modal visible={destModalVisible} transparent animationType="slide" onRequestClose={() => setDestModalVisible(false)}>
+        <View style={styles.modalOverlay}>
+          <View style={[styles.modalContent, { maxHeight: '88%', paddingBottom: insets.bottom + 16 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Shipping destinations</Text>
+              <TouchableOpacity onPress={() => setDestModalVisible(false)}>
+                <X size={24} color={Colors.text.primary} />
+              </TouchableOpacity>
+            </View>
+
+            <TouchableOpacity
+              style={[styles.modeOption, draftWorldwide && styles.modeOptionActive]}
+              onPress={() => setDraftWorldwide(true)}
+            >
+              <Globe size={20} color={draftWorldwide ? Colors.primary : Colors.text.tertiary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modeTitle}>Worldwide</Text>
+                <Text style={styles.modeDesc}>Ship to every country on the platform</Text>
+              </View>
+              {draftWorldwide && <CheckCircle2 size={20} color={Colors.primary} />}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.modeOption, !draftWorldwide && styles.modeOptionActive]}
+              onPress={() => setDraftWorldwide(false)}
+            >
+              <MapPin size={20} color={!draftWorldwide ? Colors.primary : Colors.text.tertiary} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.modeTitle}>Selected regions / countries</Text>
+                <Text style={styles.modeDesc}>Ship only to the countries you tick below</Text>
+              </View>
+              {!draftWorldwide && <CheckCircle2 size={20} color={Colors.primary} />}
+            </TouchableOpacity>
+
+            {!draftWorldwide && (
+              <>
+                {regionGroups.length > 0 && (
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.regionRow} contentContainerStyle={{ gap: 8 }}>
+                    {regionGroups.map(region => {
+                      const on = region.ids.filter(id => draftIds.has(id)).length;
+                      const all = on === region.ids.length;
+                      return (
+                        <TouchableOpacity
+                          key={region.key}
+                          style={[styles.regionChip, all && styles.regionChipActive]}
+                          onPress={() => toggleDraftRegion(region.ids)}
+                        >
+                          <Text style={[styles.regionChipText, all && styles.regionChipTextActive]}>
+                            {region.label} {on}/{region.ids.length}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
+
+                <View style={styles.destToolbar}>
+                  <Text style={styles.destCount}>{draftIds.size} of {countries.length} selected</Text>
+                  <TouchableOpacity onPress={() => setDraftIds(new Set(countries.map(c => c.id)))}>
+                    <Text style={styles.destLink}>Select all</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={() => setDraftIds(new Set())}>
+                    <Text style={[styles.destLink, { color: Colors.text.tertiary }]}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <TextInput
+                  style={[styles.input, { marginBottom: 8 }]}
+                  placeholder="Search countries..."
+                  placeholderTextColor={Colors.text.tertiary}
+                  value={destSearch}
+                  onChangeText={setDestSearch}
+                />
+
+                <FlatList
+                  data={destCountries}
+                  keyExtractor={(item) => item.id}
+                  style={styles.destList}
+                  keyboardShouldPersistTaps="handled"
+                  ListEmptyComponent={<Text style={styles.noRateText}>No countries match your search.</Text>}
+                  renderItem={({ item }) => {
+                    const checked = draftIds.has(item.id);
+                    return (
+                      <TouchableOpacity style={styles.destCountryRow} onPress={() => toggleDraftCountry(item.id)}>
+                        {checked
+                          ? <CheckSquare size={20} color={Colors.primary} />
+                          : <Square size={20} color={Colors.text.tertiary} />}
+                        <Text style={styles.destCountryName}>{item.name}</Text>
+                        <Text style={styles.destCountryCode}>{item.code}</Text>
+                      </TouchableOpacity>
+                    );
+                  }}
+                />
+              </>
+            )}
+
+            <TouchableOpacity style={[styles.saveBtn, { marginTop: 16, marginBottom: 0 }]} onPress={saveDestinations} disabled={savingDest}>
+              {savingDest ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveBtnText}>Save destinations</Text>}
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Edit Modal */}
       <Modal visible={modalVisible} transparent animationType="slide">
@@ -373,4 +587,40 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     justifyContent: 'center', alignItems: 'center', marginTop: 32, marginBottom: 20,
   },
   saveBtnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  destRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    marginHorizontal: 16, marginTop: 16, padding: 14, borderRadius: 14,
+    backgroundColor: Colors.background.secondary, borderWidth: 1, borderColor: Colors.border.medium,
+  },
+  destIcon: {
+    width: 38, height: 38, borderRadius: 12, backgroundColor: Colors.background.tertiary,
+    justifyContent: 'center', alignItems: 'center',
+  },
+  destTitle: { fontSize: 12, color: Colors.text.tertiary },
+  destValue: { fontSize: 15, fontWeight: '700', color: Colors.text.primary, marginTop: 2 },
+  modeOption: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 14, marginBottom: 10,
+    borderWidth: 1.5, borderColor: Colors.border.medium, backgroundColor: Colors.background.secondary,
+  },
+  modeOptionActive: { borderColor: Colors.primary, backgroundColor: Colors.background.tertiary },
+  modeTitle: { fontSize: 15, fontWeight: '700', color: Colors.text.primary },
+  modeDesc: { fontSize: 12, color: Colors.text.tertiary, marginTop: 2 },
+  regionRow: { flexGrow: 0, marginTop: 4, marginBottom: 10 },
+  regionChip: {
+    paddingHorizontal: 12, paddingVertical: 8, borderRadius: 20,
+    borderWidth: 1, borderColor: Colors.border.medium, backgroundColor: Colors.background.secondary,
+  },
+  regionChipActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  regionChipText: { fontSize: 12, fontWeight: '700', color: Colors.text.secondary },
+  regionChipTextActive: { color: '#FFF' },
+  destToolbar: { flexDirection: 'row', alignItems: 'center', gap: 16, marginBottom: 8 },
+  destCount: { flex: 1, fontSize: 13, fontWeight: '700', color: Colors.text.secondary },
+  destLink: { fontSize: 13, fontWeight: '700', color: Colors.primary },
+  destList: { flexGrow: 0, maxHeight: 260 },
+  destCountryRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11,
+    borderBottomWidth: 1, borderBottomColor: Colors.border.medium,
+  },
+  destCountryName: { flex: 1, fontSize: 15, color: Colors.text.primary },
+  destCountryCode: { fontSize: 12, fontWeight: '700', color: Colors.text.tertiary },
 });

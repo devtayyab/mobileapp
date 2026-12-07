@@ -23,10 +23,13 @@ export function SimilarProducts({
   currentProductId,
   categoryId,
   productName,
+  isB2B = false,
 }: {
   currentProductId: string;
   categoryId?: string | null;
   productName: string;
+  /** Wholesale buyers see the wholesale price; everyone else sees retail. */
+  isB2B?: boolean;
 }) {
   const { t } = useLanguage();
   const { formatPrice } = useCurrency();
@@ -196,7 +199,7 @@ export function SimilarProducts({
 
                 <div className="mt-3 pt-2 border-t border-edge-light flex items-center justify-between">
                   <p className="text-base font-extrabold text-content-primary">
-                    {formatPrice(item.b2c_price)}
+                    {formatPrice(isB2B && item.b2b_price ? item.b2b_price : item.b2c_price)}
                   </p>
                   <span className="text-xs font-semibold text-primary group-hover:underline">
                     View &rarr;

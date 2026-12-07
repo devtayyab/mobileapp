@@ -337,6 +337,9 @@ type SupplierRow = {
   /** Added by 20260708124500 */
   stripe_account_id: string | null;
   stripe_onboarding_complete: boolean | null;
+  /** Added by 20261207000000 — false limits shipping to `ship_to_country_ids`. */
+  ships_worldwide: boolean;
+  ship_to_country_ids: string[];
   created_at: string;
   updated_at: string;
 };

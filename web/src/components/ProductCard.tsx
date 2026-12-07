@@ -41,7 +41,6 @@ export function ProductCard({
   const { addItem } = useCart();
 
   const price = isB2B && product.b2b_price ? product.b2b_price : product.b2c_price;
-  const showSaving = isB2B && product.b2b_price != null && product.b2b_price < product.b2c_price;
   const outOfStock = product.stock_quantity <= 0;
   const showMoq = (product.moq ?? 0) > 1;
   const lowStock =
@@ -119,14 +118,8 @@ export function ProductCard({
         )}
 
         <div className="flex items-end justify-between gap-2">
-          <div>
-            <p className="text-lg font-extrabold text-secondary">{formatPrice(price)}</p>
-            {showSaving && (
-              <p className="text-2xs font-bold text-content-tertiary line-through">
-                {formatPrice(product.b2c_price)}
-              </p>
-            )}
-          </div>
+          {/* One price only: wholesale for B2B buyers, retail for everyone else. */}
+          <p className="text-lg font-extrabold text-secondary">{formatPrice(price)}</p>
 
           {canAddToCart && !outOfStock && (
             <motion.button

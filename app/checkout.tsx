@@ -11,6 +11,7 @@ import {
   ArrowLeft, MapPin, CreditCard, CheckCircle, Package, ArrowRight, ChevronDown, Globe, X
 } from 'lucide-react-native';
 import { useStripe } from '@/hooks/useStripe';
+import { supplierShipsTo, type SupplierShippingScope } from '@/constants/ShippingRegions';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type CartItem = {
@@ -113,6 +114,8 @@ export default function CheckoutScreen() {
   const [countryModalVisible, setCountryModalVisible] = useState(false);
   const [supplierRates, setSupplierRates] = useState<SupplierRateMap>({});
   const [calculatingRates, setCalculatingRates] = useState(false);
+  // Per supplier: worldwide, or the list of countries they ship to.
+  const [supplierScopes, setSupplierScopes] = useState<Record<string, SupplierShippingScope>>({});
   const { initPaymentSheet, presentPaymentSheet } = useStripe();
 
   useEffect(() => {
@@ -144,6 +147,24 @@ export default function CheckoutScreen() {
 
       if (error) throw error;
       setCartItems(items as any);
+
+      // Kept out of the cart query on purpose: if these columns are missing
+      // (migration 20261207000000 not applied) the error must not empty the
+      // cart — suppliers then simply count as shipping worldwide.
+      const scopeSupplierIds = [...new Set(((items as any[]) || []).map(i => i.products?.supplier_id).filter(Boolean))];
+      if (scopeSupplierIds.length > 0) {
+        const { data: scopeRows, error: scopeError } = await supabase
+          .from('suppliers')
+          .select('id, ships_worldwide, ship_to_country_ids')
+          .in('id', scopeSupplierIds);
+        if (!scopeError && scopeRows) {
+          const scopes: Record<string, SupplierShippingScope> = {};
+          (scopeRows as any[]).forEach(row => {
+            scopes[row.id] = { ships_worldwide: row.ships_worldwide, ship_to_country_ids: row.ship_to_country_ids };
+          });
+          setSupplierScopes(scopes);
+        }
+      }
 
       if (profile?.address) {
         setAddress(profile.address as any);
@@ -303,6 +324,16 @@ export default function CheckoutScreen() {
 
     // Check if any supplier lacks a configured shipping rate for this country
     const packages = getSupplierPackages();
+
+    // A supplier that limits its destinations cannot be ordered from elsewhere.
+    const blocked = packages.filter(p => !supplierShipsTo(supplierScopes[p.supplierId], selectedCountry?.id));
+    if (blocked.length > 0) {
+      Alert.alert(
+        'Cannot ship to this country',
+        `${blocked.map(p => p.supplierName).join(', ')} ${blocked.length === 1 ? 'does' : 'do'} not ship to ${selectedCountry?.name}. Remove those items from your cart or choose another destination country.`
+      );
+      return;
+    }
     const missingRates = packages.filter(p => !p.hasRate);
     if (missingRates.length > 0) {
       // In a real strict B2B, we might block this. But for now, we'll allow fallback.
