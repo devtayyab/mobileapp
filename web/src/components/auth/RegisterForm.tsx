@@ -39,6 +39,7 @@ import { countryCodes, type CountryCode } from '@shared/constants/Countries';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { BrandLogo, Button, Input } from '@/components/ui';
+import { SmartImage } from '@/components/ui/SmartImage';
 import { cn } from '@/lib/cn';
 
 type UserRole = 'customer' | 'b2b' | 'supplier';
@@ -268,12 +269,13 @@ export function RegisterForm() {
             <div className="bg-gradient-to-b from-[#EAF2FF] via-[#F4F8FF] to-surface p-4 pb-3 dark:from-[#0E1A30] dark:via-[#111C31] dark:to-surface sm:p-5 sm:pb-4">
               {/* Interactive marketplace illustration: clicking Shop / Business / Supplier updates the active role */}
               <div className="relative mx-auto max-w-[420px] overflow-hidden rounded-2xl border border-black/5 bg-[#F4F8FF] shadow-sm dark:border-white/10">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <SmartImage
                   src="/images/signup-banner.jpg"
                   alt="Choose how you would like to use Sathun Global Marketplace: Shop, Business, or Become a Supplier"
                   width={935}
                   height={1024}
+                  sizes="(min-width: 480px) 420px, 100vw"
+                  priority
                   className="block h-auto w-full object-contain"
                 />
                 {/* Interactive hotspots aligned with the 3 visual tiles */}

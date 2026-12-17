@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ChevronRight } from 'lucide-react';
 import { useLanguage } from '@/providers/LanguageProvider';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 /** Fallback imagery + tint pairs ported from app/(tabs)/index.tsx. */
 const CATEGORY_IMAGES: Record<string, string> = {
@@ -73,8 +74,7 @@ export function CategoryStrip({ categories }: { categories: StripCategory[] }) {
                   style={{ backgroundColor: tint.bg }}
                 >
                   {image ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img loading="lazy" decoding="async" src={image} alt="" className="h-full w-full object-cover" />
+                    <SmartImage src={image} alt="" width={64} height={64} sizes="64px" className="h-full w-full object-cover" />
                   ) : (
                     <span className="text-2xl font-extrabold" style={{ color: tint.text }}>
                       {category.name.charAt(0).toUpperCase()}

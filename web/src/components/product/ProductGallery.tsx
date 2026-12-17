@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { cn } from '@/lib/cn';
+import { SmartImage, resizedImageUrl } from '@/components/ui/SmartImage';
 
 export type GalleryImage = {
   image_url: string;
@@ -126,11 +127,8 @@ export function ProductGallery({
       >
         {active ? (
           <AnimatePresence mode="wait" initial={false}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <motion.img
+            <motion.div
               key={active.image_url}
-              src={active.image_url}
-              alt={productName}
               initial={{ opacity: 0, scale: 0.98 }}
               animate={{
                 opacity: 1,
@@ -139,8 +137,17 @@ export function ProductGallery({
               }}
               exit={{ opacity: 0 }}
               transition={{ duration: isZooming ? 0.05 : 0.22, ease: 'easeOut' }}
-              className="absolute inset-0 h-full w-full object-contain p-4 select-none pointer-events-none"
-            />
+              className="pointer-events-none absolute inset-0 select-none"
+            >
+              <SmartImage
+                src={active.image_url}
+                alt={productName}
+                priority
+                draggable={false}
+                sizes="(min-width: 1280px) 640px, (min-width: 1024px) 50vw, 100vw"
+                className="object-contain p-4"
+              />
+            </motion.div>
           </AnimatePresence>
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 text-content-tertiary">
@@ -228,8 +235,7 @@ export function ProductGallery({
                   : 'border-edge hover:border-edge-dark opacity-80 hover:opacity-100'
               )}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={img.image_url} alt="" className="h-full w-full object-contain p-1" />
+              <SmartImage src={img.image_url} alt="" sizes="64px" className="object-contain p-1" />
             </motion.button>
           ))}
         </div>
@@ -267,8 +273,7 @@ export function ProductGallery({
                 {/* Visual colour pill / thumbnail */}
                 {variant.imageUrl ? (
                   <span className="relative flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-md border border-edge bg-white">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={variant.imageUrl} alt="" className="h-full w-full object-contain p-0.5" />
+                    <SmartImage src={variant.imageUrl} alt="" sizes="64px" className="object-contain p-0.5" />
                     {isSelected && (
                       <span className="absolute inset-0 flex items-center justify-center bg-primary/40 text-white">
                         <Check size={12} strokeWidth={3} />
@@ -327,7 +332,7 @@ export function ProductGallery({
             <div className="relative max-h-[85vh] max-w-[85vw] overflow-hidden rounded-2xl">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={active.image_url}
+                src={resizedImageUrl(active.image_url, 1920)}
                 alt={productName}
                 className="max-h-[85vh] max-w-[85vw] object-contain"
               />

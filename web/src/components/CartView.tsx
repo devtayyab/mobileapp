@@ -26,6 +26,7 @@ import { useLanguage } from '@/providers/LanguageProvider';
 import { useToast } from '@/providers/ToastProvider';
 import { Button, EmptyState, QuantityStepper, SkeletonRows } from '@/components/ui';
 import { getVariantsForProduct, getProductUrlWithVariant } from '@/lib/cart-variants';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 type CartProduct = {
   id: string;
@@ -234,12 +235,10 @@ export default function CartView({
                 >
                   <Link
                     href={productUrl}
-                    className="h-[88px] w-[88px] shrink-0 overflow-hidden rounded-lg bg-surface-page"
+                    className="relative h-[88px] w-[88px] shrink-0 overflow-hidden rounded-lg bg-surface-page"
                   >
                     {image ? (
-                      // Product images are arbitrary Supabase/CDN URLs.
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img loading="lazy" decoding="async" src={image} alt={row.products?.name ?? ''} className="h-full w-full object-cover" />
+                      <SmartImage src={image} alt={row.products?.name ?? ''} sizes="88px" className="object-cover" />
                     ) : (
                       <span className="flex h-full w-full items-center justify-center text-content-tertiary">
                         <ShoppingBag size={22} />

@@ -6,6 +6,7 @@ import { ShoppingCart, Star } from 'lucide-react';
 import { useCurrency } from '@/providers/CurrencyProvider';
 import { useCart } from '@/providers/CartProvider';
 import { cn } from '@/lib/cn';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 export type ProductCardData = {
   id: string;
@@ -30,11 +31,14 @@ export function ProductCard({
   product,
   isB2B,
   canAddToCart = true,
+  priority = false,
   className,
 }: {
   product: ProductCardData;
   isB2B: boolean;
   canAddToCart?: boolean;
+  /** First row of a page: load the photo immediately instead of lazily. */
+  priority?: boolean;
   className?: string;
 }) {
   const { formatPrice } = useCurrency();
@@ -58,14 +62,12 @@ export function ProductCard({
       <Link href={`/product/${product.id}`} prefetch={false} className="block">
         <div className="relative aspect-square overflow-hidden bg-surface-page">
           {product.imageUrl ? (
-            // Product images come from arbitrary Supabase/CDN URLs.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              loading="lazy"
-              decoding="async"
+            <SmartImage
               src={product.imageUrl}
               alt={product.name}
-              className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+              priority={priority}
+              sizes="(min-width: 1280px) 240px, (min-width: 1024px) 20vw, (min-width: 640px) 33vw, 50vw"
+              className="object-cover transition-transform duration-300 group-hover:scale-105"
             />
           ) : (
             <div className="flex h-full items-center justify-center text-content-tertiary">

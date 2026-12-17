@@ -6,6 +6,7 @@ import { ChevronRight, LayoutGrid, Tag, Sparkles, Shirt } from 'lucide-react';
 import { EmptyState } from '@/components/ui';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { cn } from '@/lib/cn';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 export type BrowseCategory = {
   id: string;
@@ -193,14 +194,16 @@ export function CategoryGrid({ categories }: { categories: BrowseCategory[] }) {
                     )}
                   >
                     {image ? (
-                      // Category art comes from arbitrary Supabase/CDN URLs.
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        loading="lazy"
-                        decoding="async"
+                      <SmartImage
                         src={image}
                         alt=""
-                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        priority={i < 3}
+                        sizes={
+                          isLarge
+                            ? '(min-width: 1024px) 66vw, 100vw'
+                            : '(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw'
+                        }
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <span
@@ -273,13 +276,11 @@ export function CategoryGrid({ categories }: { categories: BrowseCategory[] }) {
                     className="group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-edge bg-surface shadow-subtle transition-all hover:border-primary/50 hover:shadow-card h-64"
                   >
                     {/* Background image with gradient overlay */}
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      loading="lazy"
-                      decoding="async"
+                    <SmartImage
                       src={sub.image}
                       alt={sub.name}
-                      className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      sizes="(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw"
+                      className="object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent" />
 
