@@ -6,6 +6,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Search } from 'lucide-react';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { cn } from '@/lib/cn';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 /**
  * Banner set ported from app/(tabs)/index.tsx HERO_BANNERS.
@@ -117,17 +118,34 @@ export function HomeHero({ firstName, isB2B }: { firstName: string | null; isB2B
         onMouseLeave={() => setPaused(false)}
         className="relative h-[240px] overflow-hidden rounded-4xl sm:h-[320px]"
       >
+        {/*
+          All three photos stay mounted and cross-fade, so a banner change never
+          waits on a download. Only the first is fetched eagerly — it is the
+          largest thing on the page when it opens.
+        */}
+        {HERO_BANNERS.map((b, i) => (
+          <SmartImage
+            key={b.id}
+            src={b.image}
+            alt=""
+            priority={i === 0}
+            sizes="(min-width: 1280px) 1216px, 100vw"
+            className={cn(
+              'object-cover transition-opacity duration-700',
+              i === index ? 'opacity-100' : 'opacity-0'
+            )}
+          />
+        ))}
+
         <AnimatePresence mode="wait">
           <motion.div
             key={banner.id}
-            initial={{ opacity: 0, scale: 1.04 }}
-            animate={{ opacity: 1, scale: 1 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
             className="absolute inset-0"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={banner.image} alt="" className="h-full w-full object-cover" />
             <div className="absolute inset-0" style={{ background: banner.overlay }} />
 
             <div className="absolute inset-0 flex flex-col justify-center gap-3 px-6 sm:px-10">

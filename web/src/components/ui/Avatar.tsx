@@ -1,4 +1,5 @@
 import { cn } from '@/lib/cn';
+import { SmartImage } from './SmartImage';
 
 export function Avatar({
   name,
@@ -27,9 +28,14 @@ export function Avatar({
       )}
     >
       {src ? (
-        // Remote avatars are arbitrary URLs; plain img avoids next/image domain config.
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={src} alt={name ?? 'Avatar'} className="h-full w-full object-cover" />
+        <SmartImage
+          src={src}
+          alt={name ?? 'Avatar'}
+          width={size}
+          height={size}
+          sizes={`${size}px`}
+          className="h-full w-full object-cover"
+        />
       ) : (
         initials || '?'
       )}

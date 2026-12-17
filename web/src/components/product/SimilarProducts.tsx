@@ -7,6 +7,7 @@ import { Sparkles, ArrowRight, Package, Star } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
 import { useCurrency } from '@/providers/CurrencyProvider';
 import { useLanguage } from '@/providers/LanguageProvider';
+import { SmartImage } from '@/components/ui/SmartImage';
 
 interface SimilarProduct {
   id: string;
@@ -172,13 +173,11 @@ export function SimilarProducts({
                 <div className="space-y-2.5">
                   <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-surface-page p-2">
                     {item.image_url ? (
-                      /* eslint-disable-next-line @next/next/no-img-element */
-                      <img
-                        loading="lazy"
-                        decoding="async"
+                      <SmartImage
                         src={item.image_url}
                         alt={item.name}
-                        className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-105"
+                        sizes="(min-width: 1024px) 200px, (min-width: 640px) 33vw, 50vw"
+                        className="object-contain p-2 transition-transform duration-300 group-hover:scale-105"
                       />
                     ) : (
                       <div className="flex h-full w-full items-center justify-center text-content-tertiary">

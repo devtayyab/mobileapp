@@ -12,6 +12,7 @@ export { Avatar } from './Avatar';
 export { QuantityStepper } from './QuantityStepper';
 export { SearchInput } from './SearchInput';
 export { BrandLogo } from './BrandLogo';
+export { SmartImage, resizedImageUrl } from './SmartImage';
 export {
   PaymentMethodBadges,
   VisaLogo,

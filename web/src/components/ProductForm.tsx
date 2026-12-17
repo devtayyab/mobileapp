@@ -8,6 +8,7 @@ import type { Category, Product } from '@/types/database';
 import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 import { Plus, X, Palette, Ruler, Trash2, Upload } from 'lucide-react';
 import { cn } from '@/lib/cn';
+import { compressImage } from '@/lib/compress-image';
 
 const PRESET_COLORS = [
   { name: 'Black', hex: '#000000' },
@@ -292,11 +293,13 @@ export default function ProductForm({
         for (let i = 0; i < images.length; i++) {
           const item = images[i];
           if (item.file) {
-            const ext = item.file.name.split('.').pop() || 'jpg';
+            const file = await compressImage(item.file);
+            const ext = file.name.split('.').pop() || 'jpg';
             const path = `${userId}/${Date.now()}-${i}.${ext}`;
+            // Each upload gets a unique path, so browsers may keep it for a year.
             const { error: uploadError } = await supabase.storage
               .from('product-images')
-              .upload(path, item.file, { contentType: item.file.type });
+              .upload(path, file, { contentType: file.type, cacheControl: '31536000' });
 
             if (uploadError) {
               console.error('Image upload failed for item', i, uploadError);

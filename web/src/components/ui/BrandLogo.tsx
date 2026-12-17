@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
+import { SmartImage } from './SmartImage';
 
 interface BrandLogoProps {
   className?: string;
@@ -33,16 +34,15 @@ export function BrandLogo({
           currentSize.box
         )}
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        {/* The source PNG is 331 KB; the optimizer serves it at the size drawn. */}
+        <SmartImage
           src="/images/logo-circle.png"
           alt="Sathun Global Marketplace Logo"
           width={currentSize.image}
           height={currentSize.image}
+          sizes={`${currentSize.image}px`}
+          priority
           className="h-full w-full rounded-full object-cover"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src = '/images/icon.png';
-          }}
         />
       </div>
       {showText && (

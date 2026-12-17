@@ -381,6 +381,8 @@ export default function AddProductScreen() {
         .from('product-images')
         .upload(filePath, decode(base64Data), {
           contentType: `image/${fileExt === 'png' ? 'png' : 'jpeg'}`,
+          // Each upload gets a unique path, so it can be cached for a year.
+          cacheControl: '31536000',
         });
 
       if (error) throw error;

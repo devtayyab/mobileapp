@@ -13,6 +13,14 @@ const nextConfig = {
     externalDir: true,
   },
   images: {
+    // Resized copies are kept for a month: photo URLs are unique per upload,
+    // so a cached copy never goes stale, and re-optimizing costs time and quota.
+    minimumCacheTTL: 2678400,
+    formats: ['image/webp'],
+    // Kept short on purpose — every extra width is another copy to generate.
+    // SmartImage.tsx (OPTIMIZER_WIDTHS) must list the same values.
+    deviceSizes: [640, 828, 1280, 1920],
+    imageSizes: [64, 128, 256, 384],
     remotePatterns: [
       { protocol: 'https', hostname: 'images.pexels.com' },
       { protocol: 'https', hostname: '*.supabase.co' },
