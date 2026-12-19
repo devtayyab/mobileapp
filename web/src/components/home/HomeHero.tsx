@@ -43,6 +43,7 @@ const HERO_BANNERS = [
     title: 'Wholesale Pricing',
     subtitle: 'B2B accounts see wholesale prices where suppliers set them',
     cta: 'Shop Wholesale',
+    wholesale: true,
     image:
       'https://images.pexels.com/photos/3965545/pexels-photo-3965545.jpeg?auto=compress&cs=tinysrgb&w=1400',
     overlay: 'rgba(6,78,59,0.72)',
@@ -52,7 +53,19 @@ const HERO_BANNERS = [
 
 const ROTATE_MS = 3800;
 
-export function HomeHero({ firstName, isB2B }: { firstName: string | null; isB2B: boolean }) {
+export function HomeHero({
+  firstName,
+  isB2B,
+  wholesaleSignupHref,
+}: {
+  firstName: string | null;
+  isB2B: boolean;
+  /**
+   * Where the wholesale banner sends someone who has no business account yet.
+   * Null for viewers who need no sign-up (B2B buyers, suppliers, admins).
+   */
+  wholesaleSignupHref: string | null;
+}) {
   const { t } = useLanguage();
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -85,6 +98,11 @@ export function HomeHero({ firstName, isB2B }: { firstName: string | null; isB2B
   }, [t]);
 
   const banner = HERO_BANNERS[index];
+  // Wholesale prices need a business account, so the wholesale banner leads to
+  // registration unless the viewer already has one.
+  const needsWholesaleSignup = Boolean(banner.wholesale) && wholesaleSignupHref !== null;
+  const bannerHref = needsWholesaleSignup ? (wholesaleSignupHref as string) : '/shop';
+  const bannerCta = needsWholesaleSignup ? 'Get Wholesale Pricing' : banner.cta;
 
   return (
     <section className="space-y-4">
@@ -171,11 +189,11 @@ export function HomeHero({ firstName, isB2B }: { firstName: string | null; isB2B
                 transition={{ delay: 0.28 }}
               >
                 <Link
-                  href="/shop"
+                  href={bannerHref}
                   style={{ backgroundColor: banner.accent }}
                   className="inline-flex w-fit items-center gap-2 rounded-xl px-5 py-3 text-md font-bold text-white shadow-card transition-transform hover:scale-[1.03]"
                 >
-                  {banner.cta}
+                  {bannerCta}
                   <ArrowRight size={16} />
                 </Link>
               </motion.div>

@@ -17,8 +17,10 @@ export type ProductCardData = {
   is_featured?: boolean;
   categoryName?: string | null;
   imageUrl?: string | null;
-  /** Minimum order quantity — surfaced as a badge, like the mobile shop tile. */
+  /** Wholesale (B2B) minimum order quantity. */
   moq?: number | null;
+  /** Retail (B2C) minimum order quantity. */
+  b2cMoq?: number | null;
   /** Below this, the tile shows an "only N left" warning (mobile parity). */
   lowStockThreshold?: number | null;
 };
@@ -46,7 +48,9 @@ export function ProductCard({
 
   const price = isB2B && product.b2b_price ? product.b2b_price : product.b2c_price;
   const outOfStock = product.stock_quantity <= 0;
-  const showMoq = (product.moq ?? 0) > 1;
+  // The minimum that applies to this buyer, shown as a badge when above 1.
+  const minOrder = Math.max(1, (isB2B ? product.moq : product.b2cMoq) ?? 1);
+  const showMoq = minOrder > 1;
   const lowStock =
     !outOfStock &&
     product.lowStockThreshold != null &&
@@ -108,7 +112,7 @@ export function ProductCard({
           <div className="mb-1.5 flex flex-wrap items-center gap-1">
             {showMoq && (
               <span className="rounded-md bg-surface-tint px-1.5 py-0.5 text-2xs font-bold uppercase tracking-[0.4px] text-primary">
-                Min {product.moq}
+                Min {minOrder}
               </span>
             )}
             {lowStock && (
@@ -126,7 +130,7 @@ export function ProductCard({
           {canAddToCart && !outOfStock && (
             <motion.button
               whileTap={{ scale: 0.9 }}
-              onClick={() => void addItem(product.id, price)}
+              onClick={() => void addItem(product.id, price, minOrder)}
               aria-label={`Add ${product.name} to cart`}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-white transition-colors hover:bg-primary-dark"
             >

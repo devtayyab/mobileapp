@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import {
-  BarChart3, Coins, Globe, Boxes, Building2, ChevronLeft, FileCheck2, Globe2, LayoutDashboard, LifeBuoy,
+  BarChart3, Bell, Coins, Globe, Boxes, Building2, ChevronLeft, FileCheck2, Globe2, LayoutDashboard, LifeBuoy,
   LogOut, Menu, MessageSquare, Moon, Package, Receipt, Settings, ShieldCheck, ShoppingBag,
   Star, Store, Sun, Tags, Truck, Users, Wallet,
 } from 'lucide-react';
@@ -30,6 +30,15 @@ const SUPPLIER_NAV: { section: string; items: NavItem[] }[] = [
       { href: '/supplier/orders', label: 'Orders', icon: ShoppingBag },
       { href: '/supplier/analytics', label: 'Analytics', icon: BarChart3 },
       { href: '/supplier/reviews', label: 'Reviews', icon: Star },
+    ],
+  },
+  {
+    // Buyers message suppliers from the product page; without this entry a
+    // supplier had no way to reach those conversations from the dashboard.
+    section: 'Inbox',
+    items: [
+      { href: '/chat', label: 'Messages', icon: MessageSquare },
+      { href: '/notifications', label: 'Notifications', icon: Bell },
     ],
   },
   {

@@ -4,8 +4,13 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { ArrowRight, TrendingUp } from 'lucide-react';
 
-/** Mirrors the mobile home screen's wholesale upsell block. */
-export function B2BBanner() {
+/**
+ * Mirrors the mobile home screen's wholesale upsell block.
+ *
+ * `href` is where a visitor registers for wholesale: the business sign-up for
+ * guests, the business-account upgrade for a signed-in retail customer.
+ */
+export function B2BBanner({ href }: { href: string }) {
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
@@ -29,7 +34,7 @@ export function B2BBanner() {
         </div>
 
         <Link
-          href="/register"
+          href={href}
           /* The banner keeps its green gradient in both themes, so the pill's
              label is a fixed dark ink — `text-content-primary` turns near-white
              in dark mode and disappears against bg-white. */

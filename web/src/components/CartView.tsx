@@ -35,6 +35,8 @@ type CartProduct = {
   b2b_price: number | null;
   currency: string;
   stock_quantity: number;
+  moq: number | null;
+  b2c_moq: number | null;
   product_images: Array<{ image_url: string; is_primary: boolean; display_order: number }> | null;
 };
 
@@ -48,7 +50,7 @@ type CartRow = {
 const CART_SELECT = `
   id, product_id, quantity,
   products (
-    id, name, b2c_price, b2b_price, currency, stock_quantity,
+    id, name, b2c_price, b2b_price, currency, stock_quantity, moq, b2c_moq,
     product_images (image_url, is_primary, display_order)
   )
 `;
@@ -124,8 +126,15 @@ export default function CartView({
     [rows, priceOf]
   );
 
+  /** Wholesale buyers must meet the wholesale minimum, everyone else the retail one. */
+  const minOf = useCallback(
+    (row: CartRow) => Math.max(1, (isB2B ? row.products?.moq : row.products?.b2c_moq) ?? 1),
+    [isB2B]
+  );
+
   const handleQuantity = async (row: CartRow, next: number) => {
-    if (next < 1) return;
+    // Never below 1, and never stepped down past the minimum order.
+    if (next < 1 || (next < row.quantity && next < minOf(row))) return;
 
     const maxStock = row.products?.stock_quantity ?? 0;
     if (next > maxStock) {
@@ -301,6 +310,7 @@ export default function CartView({
                     <div className="mt-1 flex flex-wrap items-center gap-3">
                       <QuantityStepper
                         value={row.quantity}
+                        min={Math.min(minOf(row), Math.max(stock, 1))}
                         max={stock}
                         onChange={(next) => void handleQuantity(row, next)}
                       />

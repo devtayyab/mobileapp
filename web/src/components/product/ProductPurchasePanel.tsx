@@ -15,9 +15,9 @@ import { useToast } from '@/providers/ToastProvider';
  * Quantity + add-to-cart, ported from the mobile detail screen's quantity
  * section and sticky footer.
  *
- * MOQ note: mobile only clamps to `moq` for B2B buyers; here `moq` is treated
- * as the product-level minimum for every buyer (a superset of that behaviour),
- * because `moq` is a supplier constraint on the product, not on the role.
+ * `moq` is the minimum for THIS buyer: the page passes the wholesale minimum
+ * (`products.moq`) to B2B buyers and the retail one (`products.b2c_moq`) to
+ * everyone else.
  */
 export function ProductPurchasePanel({
   productId,

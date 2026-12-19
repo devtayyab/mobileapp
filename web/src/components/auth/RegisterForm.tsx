@@ -118,11 +118,11 @@ const ROLES: {
   },
 ];
 
-export function RegisterForm() {
+export function RegisterForm({ initialRole = 'customer' }: { initialRole?: UserRole }) {
   const router = useRouter();
   const { t, language } = useLanguage();
 
-  const [role, setRole] = useState<UserRole>('customer');
+  const [role, setRole] = useState<UserRole>(initialRole);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [dialCode, setDialCode] = useState('+1');

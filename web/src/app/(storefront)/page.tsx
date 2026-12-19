@@ -70,15 +70,23 @@ export default async function HomePage() {
   const isB2B = profile?.role === 'b2b';
   const firstName = profile?.full_name?.split(' ')[0] ?? null;
 
+  // Wholesale pricing needs a business account. Guests register one; a
+  // signed-in retail customer upgrades theirs. Everyone else needs neither.
+  const wholesaleSignupHref = !profile
+    ? '/register?role=b2b'
+    : profile.role === 'customer'
+      ? '/wholesale'
+      : null;
+
   return (
     <div className="space-y-8">
-      <HomeHero firstName={firstName} isB2B={isB2B} />
+      <HomeHero firstName={firstName} isB2B={isB2B} wholesaleSignupHref={wholesaleSignupHref} />
 
       {(categoriesRes.data?.length ?? 0) > 0 && (
         <CategoryStrip categories={categoriesRes.data ?? []} />
       )}
 
-      {!isB2B && profile?.role !== 'supplier' && profile?.role !== 'admin' && <B2BBanner />}
+      {wholesaleSignupHref && <B2BBanner href={wholesaleSignupHref} />}
 
       <ProductRail
         title="Featured"

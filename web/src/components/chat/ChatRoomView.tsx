@@ -10,6 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { useToast } from '@/providers/ToastProvider';
+import { useNotifications } from '@/providers/NotificationProvider';
 import { Badge } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { fetchPresence } from './roomQueries';
@@ -47,6 +48,7 @@ export function ChatRoomView({
   const { t, language } = useLanguage();
   const locale = localeFor(language.code);
   const { toast } = useToast();
+  const { refresh: refreshNotifications } = useNotifications();
 
   const [messages, setMessages] = useState<ChatMessageRecord[]>(initialMessages);
   const [input, setInput] = useState('');
@@ -70,7 +72,20 @@ export function ChatRoomView({
       .neq('sender_id', viewerId);
 
     if (error) console.error('Error marking messages as read:', error);
-  }, [roomId, viewerId]);
+
+    // Reading the conversation also clears its "new message" notifications,
+    // otherwise the unread badge on Messages never goes away.
+    const { data: cleared } = await supabase
+      .from('notifications')
+      .update({ is_read: true })
+      .eq('user_id', viewerId)
+      .eq('type', 'new_message')
+      .eq('is_read', false)
+      .eq('payload->>room_id', roomId)
+      .select('id');
+
+    if (cleared && cleared.length > 0) void refreshNotifications();
+  }, [roomId, viewerId, refreshNotifications]);
 
   const markReadRef = useRef(markMessagesAsRead);
   useEffect(() => {
