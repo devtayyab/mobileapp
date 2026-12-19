@@ -23,6 +23,7 @@ type Product = {
   is_featured: boolean;
   category_id: string;
   moq: number;
+  b2c_moq?: number | null;
   product_images: Array<{ image_url: string; is_primary: boolean }>;
 };
 
@@ -145,8 +146,8 @@ export default function ShopScreen() {
               </View>
             )}
           </View>
-          {!!isB2B && item.moq > 1 && (
-            <Text style={[styles.moqText, language.rtl && { textAlign: 'right' }]}>{t.minOrder.replace('{count}', item.moq.toString())}</Text>
+          {(isB2B ? item.moq : (item.b2c_moq ?? 1)) > 1 && (
+            <Text style={[styles.moqText, language.rtl && { textAlign: 'right' }]}>{t.minOrder.replace('{count}', (isB2B ? item.moq : (item.b2c_moq ?? 1)).toString())}</Text>
           )}
         </View>
       </TouchableOpacity>

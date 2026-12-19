@@ -48,6 +48,7 @@ type FormData = {
   b2c_price: string;
   b2b_price: string;
   moq: string;
+  b2c_moq: string;
   stock_quantity: string;
   sku: string;
   image_url: string;
@@ -130,6 +131,7 @@ export default function AddProductScreen() {
     b2c_price: '',
     b2b_price: '',
     moq: '1',
+    b2c_moq: '1',
     stock_quantity: '',
     sku: '',
     image_url: '',
@@ -247,6 +249,10 @@ export default function AddProductScreen() {
       newErrors.moq = 'MOQ must be at least 1';
     }
 
+    if (formData.b2c_moq && (isNaN(parseInt(formData.b2c_moq)) || parseInt(formData.b2c_moq) < 1)) {
+      newErrors.b2c_moq = 'Minimum order must be at least 1';
+    }
+
     if (formData.shipping_cost && (isNaN(parseFloat(formData.shipping_cost)) || parseFloat(formData.shipping_cost) < 0)) {
       newErrors.shipping_cost = 'Enter a valid shipping cost';
     }
@@ -285,6 +291,7 @@ export default function AddProductScreen() {
         b2c_price: parseFloat(formData.b2c_price),
         b2b_price: formData.b2b_price ? parseFloat(formData.b2b_price) : null,
         moq: formData.moq ? parseInt(formData.moq) : 1,
+        b2c_moq: formData.b2c_moq ? parseInt(formData.b2c_moq) : 1,
         stock_quantity: parseInt(formData.stock_quantity),
         sku: formData.sku.trim() || null,
         currency: 'USD',
@@ -322,7 +329,7 @@ export default function AddProductScreen() {
 
       Alert.alert('Product Added', 'Your product has been listed successfully.', [
         { text: 'Add Another', onPress: () => {
-          setFormData({ name: '', description: '', category_id: '', b2c_price: '', b2b_price: '', moq: '1', stock_quantity: '', sku: '', image_url: '', shipping_cost: '0', origin_country_id: '' });
+          setFormData({ name: '', description: '', category_id: '', b2c_price: '', b2b_price: '', moq: '1', b2c_moq: '1', stock_quantity: '', sku: '', image_url: '', shipping_cost: '0', origin_country_id: '' });
           setColors([]);
           setSizes([]);
           setCustomColor('');
@@ -601,7 +608,20 @@ export default function AddProductScreen() {
               </View>
             </View>
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Minimum Order Qty (MOQ)</Text>
+              <Text style={styles.label}>Minimum Order Qty — B2C (Retail)</Text>
+              <Text style={styles.labelSub}>Minimum units a retail customer must order</Text>
+              <TextInput
+                style={[styles.input, errors.b2c_moq && styles.inputError]}
+                placeholder="1"
+                placeholderTextColor="#94A3B8"
+                value={formData.b2c_moq}
+                onChangeText={(t) => updateField('b2c_moq', t)}
+                keyboardType="number-pad"
+              />
+              {errors.b2c_moq && <FieldError text={errors.b2c_moq} />}
+            </View>
+            <View style={[styles.fieldGroup, { marginTop: 14 }]}>
+              <Text style={styles.label}>Minimum Order Qty — B2B (Wholesale)</Text>
               <Text style={styles.labelSub}>Minimum units a wholesale customer must order</Text>
               <TextInput
                 style={[styles.input, errors.moq && styles.inputError]}

@@ -6,7 +6,7 @@ import type { ProductCardData } from '@/components/ProductCard';
  * (app/(tabs)/shop.tsx, app/search.tsx).
  */
 export const PRODUCT_SELECT =
-  'id, name, b2c_price, b2b_price, stock_quantity, low_stock_threshold, moq, is_featured, product_images (image_url, is_primary), categories (name)';
+  'id, name, b2c_price, b2b_price, stock_quantity, low_stock_threshold, moq, b2c_moq, is_featured, product_images (image_url, is_primary), categories (name)';
 
 export type RawStorefrontProduct = {
   id: string;
@@ -16,6 +16,7 @@ export type RawStorefrontProduct = {
   stock_quantity: number;
   low_stock_threshold: number | null;
   moq: number | null;
+  b2c_moq: number | null;
   is_featured: boolean;
   product_images: { image_url: string; is_primary: boolean }[] | null;
   categories: { name: string } | null;
@@ -38,6 +39,7 @@ export function toCardData(rows: RawStorefrontProduct[] | null): ProductCardData
       categoryName: p.categories?.name ?? null,
       imageUrl: primary?.image_url ?? p.product_images?.[0]?.image_url ?? null,
       moq: p.moq,
+      b2cMoq: p.b2c_moq,
       lowStockThreshold: p.low_stock_threshold,
     };
   });

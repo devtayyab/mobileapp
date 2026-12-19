@@ -35,6 +35,7 @@ type FormValues = {
   category_id: string;
   b2c_price: string;
   b2b_price: string;
+  b2c_moq: string;
   moq: string;
   shipping_cost: string;
   stock_quantity: string;
@@ -78,6 +79,7 @@ export default function ProductForm({
     | 'category_id'
     | 'b2c_price'
     | 'b2b_price'
+    | 'b2c_moq'
     | 'moq'
     | 'shipping_cost'
     | 'stock_quantity'
@@ -96,6 +98,7 @@ export default function ProductForm({
     category_id: existingProduct?.category_id ?? '',
     b2c_price: existingProduct?.b2c_price?.toString() ?? '',
     b2b_price: existingProduct?.b2b_price?.toString() ?? '',
+    b2c_moq: existingProduct?.b2c_moq?.toString() ?? '',
     moq: existingProduct?.moq?.toString() ?? '',
     shipping_cost: existingProduct?.shipping_cost?.toString() ?? '',
     stock_quantity: existingProduct?.stock_quantity?.toString() ?? '0',
@@ -241,7 +244,9 @@ export default function ProductForm({
         category_id: values.category_id || null,
         b2c_price: Number(values.b2c_price),
         b2b_price: values.b2b_price ? Number(values.b2b_price) : null,
-        moq: values.moq ? Number(values.moq) : 1,
+        // Blank or below 1 means "no minimum".
+        b2c_moq: Math.max(1, Math.floor(Number(values.b2c_moq) || 1)),
+        moq: Math.max(1, Math.floor(Number(values.moq) || 1)),
         shipping_cost: values.shipping_cost ? Number(values.shipping_cost) : 0,
         stock_quantity: Number(values.stock_quantity),
         sku: values.sku || null,
@@ -402,12 +407,28 @@ export default function ProductForm({
 
       <div className="grid grid-cols-2 gap-4">
         <Input
-          id="pf-minimum-order-qty"
-          label="Minimum order qty"
+          id="pf-minimum-order-qty-b2c"
+          label="Minimum order qty — B2C (retail)"
           type="number"
+          min={1}
+          step={1}
+          placeholder="1"
+          value={values.b2c_moq}
+          onChange={set('b2c_moq')}
+        />
+        <Input
+          id="pf-minimum-order-qty-b2b"
+          label="Minimum order qty — B2B (wholesale)"
+          type="number"
+          min={1}
+          step={1}
+          placeholder="1"
           value={values.moq}
           onChange={set('moq')}
         />
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
         <Input
           id="pf-shipping-cost"
           label="Shipping cost"

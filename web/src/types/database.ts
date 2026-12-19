@@ -12,7 +12,10 @@ type ProductRow = {
   b2c_price: number;
   b2b_price: number | null;
   cost_price: number | null;
+  /** Wholesale (B2B) minimum order quantity. */
   moq: number | null;
+  /** Retail (B2C) minimum order quantity. */
+  b2c_moq: number | null;
   shipping_cost: number | null;
   currency: string;
   stock_quantity: number;

@@ -30,6 +30,7 @@ type ProductDetailRow = {
   currency: string;
   stock_quantity: number;
   moq: number | null;
+  b2c_moq: number | null;
   shipping_cost: number | null;
   category_id: string | null;
   supplier_id: string;
@@ -68,7 +69,7 @@ export default async function ProductDetailPage({
       .select(
         `
         id, name, description, sku, b2c_price, b2b_price, currency, stock_quantity,
-        moq, shipping_cost, category_id, supplier_id, specifications,
+        moq, b2c_moq, shipping_cost, category_id, supplier_id, specifications,
         categories (name),
         countries!origin_country_id (name),
         suppliers (business_name, user_id, profiles (address)),
@@ -158,7 +159,8 @@ export default async function ProductDetailPage({
             b2cPrice={product.b2c_price}
             b2bPrice={product.b2b_price}
             isB2B={isB2B}
-            moq={product.moq}
+            // Wholesale buyers get the wholesale minimum, everyone else the retail one.
+            moq={isB2B ? product.moq : product.b2c_moq}
             stockQuantity={product.stock_quantity}
             shippingCost={product.shipping_cost}
             specifications={product.specifications}

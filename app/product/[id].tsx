@@ -42,7 +42,10 @@ interface Product {
   b2b_price: number | null;
   currency: string;
   stock_quantity: number;
+  /** Wholesale (B2B) minimum order quantity. */
   moq: number;
+  /** Retail (B2C) minimum order quantity. */
+  b2c_moq?: number | null;
   category_id: string;
   supplier_id: string;
   specifications?: any;
@@ -122,7 +125,7 @@ export default function ProductDetail() {
       setProduct(data);
       if (data) {
         const isB2BUser = profile?.role === 'b2b' && data.b2b_price;
-        setQuantity(isB2BUser ? (data.moq || 1) : 1);
+        setQuantity(isB2BUser ? (data.moq || 1) : (data.b2c_moq || 1));
         if (data.specifications?.colors && Array.isArray(data.specifications.colors) && data.specifications.colors.length > 0) {
           setSelectedColor(data.specifications.colors[0]);
         }
@@ -323,7 +326,8 @@ export default function ProductDetail() {
   const price = getPrice();
   const isB2B = profile?.role === 'b2b' && product.b2b_price;
   const isLowStock = product.stock_quantity > 0 && product.stock_quantity < 10;
-  const effectiveMOQ = isB2B ? (product.moq || 1) : 1;
+  // Wholesale buyers must meet the wholesale minimum, everyone else the retail one.
+  const effectiveMOQ = isB2B ? (product.moq || 1) : (product.b2c_moq || 1);
 
   return (
     <View style={[styles.container, language.rtl && { direction: 'rtl' }]}>
@@ -600,7 +604,7 @@ export default function ProductDetail() {
 
           <View style={[styles.section, language.rtl && { alignItems: 'flex-end' }]}>
             <Text style={[styles.sectionTitle, language.rtl && { textAlign: 'right' }]}>{t.quantity}</Text>
-            {isB2B && effectiveMOQ > 1 && (
+            {effectiveMOQ > 1 && (
               <View style={[styles.moqBanner, language.rtl && { flexDirection: 'row-reverse' }]}>
                 <Tag size={13} color="#1D4ED8" />
                 <Text style={[styles.moqBannerText, language.rtl && { textAlign: 'right' }]}>
