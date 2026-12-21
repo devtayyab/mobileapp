@@ -9,8 +9,11 @@ type ProductRow = {
   specifications: any;
   sku: string | null;
   barcode: string | null;
-  b2c_price: number;
+  /** null on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
+  /** retail | wholesale | both. */
+  selling_mode: 'retail' | 'wholesale' | 'both' | null;
   cost_price: number | null;
   /** Wholesale (B2B) minimum order quantity. */
   moq: number | null;
@@ -30,6 +33,33 @@ type ProductRow = {
   updated_at: string;
 };
 
+/** One wholesale price level; variant_id null = a level of the product itself. */
+type ProductPriceTierRow = {
+  id: string;
+  product_id: string;
+  variant_id: string | null;
+  min_quantity: number;
+  unit_price: number;
+  created_at: string;
+  updated_at: string;
+};
+
+/** A variation of a product with its own SKU, stock and (optionally) prices. */
+type ProductVariantRow = {
+  id: string;
+  product_id: string;
+  name: string;
+  options: Record<string, string>;
+  sku: string | null;
+  stock_quantity: number;
+  b2c_price: number | null;
+  b2b_price: number | null;
+  is_active: boolean;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+};
+
 type ProductImageRow = {
   id: string;
   product_id: string;
@@ -43,6 +73,7 @@ type CartItemRow = {
   id: string;
   user_id: string;
   product_id: string;
+  variant_id: string | null;
   quantity: number;
   price: number;
   created_at: string;
@@ -145,6 +176,10 @@ type ProfileRow = {
   role: 'customer' | 'b2b' | 'supplier' | 'admin';
   company_name: string | null;
   tax_id: string | null;
+  /** Business account request: pending | approved | rejected; null = never asked. */
+  business_status?: 'pending' | 'approved' | 'rejected' | null;
+  business_requested_at?: string | null;
+  business_reviewed_at?: string | null;
   address: any;
   /** Presence heartbeat, added to profiles by the chat migration (20260408120000). */
   is_online: boolean | null;
@@ -381,6 +416,18 @@ export type Database = {
         Row: ProductImageRow;
         Insert: Partial<ProductImageRow>;
         Update: Partial<ProductImageRow>;
+        Relationships: [];
+      };
+      product_price_tiers: {
+        Row: ProductPriceTierRow;
+        Insert: Partial<ProductPriceTierRow>;
+        Update: Partial<ProductPriceTierRow>;
+        Relationships: [];
+      };
+      product_variants: {
+        Row: ProductVariantRow;
+        Insert: Partial<ProductVariantRow>;
+        Update: Partial<ProductVariantRow>;
         Relationships: [];
       };
       cart_items: {

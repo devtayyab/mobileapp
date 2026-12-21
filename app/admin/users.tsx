@@ -19,6 +19,7 @@ type UserProfile = {
   email: string;
   role: string;
   company_name: string | null;
+  business_status?: 'pending' | 'approved' | 'rejected' | null;
   phone: string | null;
   created_at: string;
 };
@@ -62,7 +63,7 @@ export default function AdminUsersScreen() {
   const fetchUsers = useCallback(async () => {
     let query = supabase
       .from('profiles')
-      .select('id, full_name, email, role, company_name, phone, created_at')
+      .select('id, full_name, email, role, company_name, phone, created_at, business_status')
       .order('created_at', { ascending: false })
       .limit(500);
 
@@ -307,7 +308,10 @@ export default function AdminUsersScreen() {
                     style={[styles.editBadgeBtn, { backgroundColor: roleStyle.bg, borderColor: roleStyle.border }]}
                     onPress={() => setSelectedUser(item)}
                   >
-                    <Text style={[styles.roleText, { color: roleStyle.text }]}>{item.role}</Text>
+                    <Text style={[styles.roleText, { color: roleStyle.text }]}>
+                      {item.role}
+                      {item.business_status === 'pending' ? ' · business pending' : ''}
+                    </Text>
                     <Edit size={12} color={roleStyle.text} style={{ marginLeft: 4 }} />
                   </TouchableOpacity>
                 </View>

@@ -46,7 +46,7 @@ export default function RegisterScreen() {
   const ROLES: Array<{ key: UserRole; title: string; subtitle: string; icon: any; accent: string }> = [
     // Each role matches the visual banner colors (Shop=green, Business=pink, Supplier=blue).
     { key: 'customer', title: 'Buy for myself', subtitle: 'Shop products for personal use', icon: ShoppingBag, accent: '#22C55E' },
-    { key: 'b2b', title: 'Buy in bulk', subtitle: 'Wholesale prices for my business', icon: Package, accent: '#EC4899' },
+    { key: 'b2b', title: 'Buy in bulk', subtitle: 'Wholesale prices for my business, after approval', icon: Package, accent: '#EC4899' },
     { key: 'supplier', title: 'Sell my products', subtitle: 'Open a shop and reach buyers', icon: Store, accent: '#2563EB' },
   ];
 

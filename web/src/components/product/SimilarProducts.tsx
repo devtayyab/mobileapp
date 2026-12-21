@@ -12,7 +12,7 @@ import { SmartImage } from '@/components/ui/SmartImage';
 interface SimilarProduct {
   id: string;
   name: string;
-  b2c_price: number;
+  b2c_price: number | null;
   b2b_price: number | null;
   currency: string;
   image_url: string | null;
@@ -198,7 +198,9 @@ export function SimilarProducts({
 
                 <div className="mt-3 pt-2 border-t border-edge-light flex items-center justify-between">
                   <p className="text-base font-extrabold text-content-primary">
-                    {formatPrice(isB2B && item.b2b_price ? item.b2b_price : item.b2c_price)}
+                    {formatPrice(
+                      (isB2B && item.b2b_price ? item.b2b_price : item.b2c_price) ?? item.b2b_price ?? 0
+                    )}
                   </p>
                   <span className="text-xs font-semibold text-primary group-hover:underline">
                     View &rarr;

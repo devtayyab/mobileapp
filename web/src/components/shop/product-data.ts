@@ -6,12 +6,12 @@ import type { ProductCardData } from '@/components/ProductCard';
  * (app/(tabs)/shop.tsx, app/search.tsx).
  */
 export const PRODUCT_SELECT =
-  'id, name, b2c_price, b2b_price, stock_quantity, low_stock_threshold, moq, b2c_moq, is_featured, product_images (image_url, is_primary), categories (name)';
+  'id, name, b2c_price, b2b_price, stock_quantity, low_stock_threshold, moq, b2c_moq, is_featured, product_images (image_url, is_primary), categories (name), product_variants (is_active)';
 
 export type RawStorefrontProduct = {
   id: string;
   name: string;
-  b2c_price: number;
+  b2c_price: number | null;
   b2b_price: number | null;
   stock_quantity: number;
   low_stock_threshold: number | null;
@@ -20,6 +20,7 @@ export type RawStorefrontProduct = {
   is_featured: boolean;
   product_images: { image_url: string; is_primary: boolean }[] | null;
   categories: { name: string } | null;
+  product_variants?: { is_active: boolean | null }[] | null;
 };
 
 /**
@@ -40,6 +41,7 @@ export function toCardData(rows: RawStorefrontProduct[] | null): ProductCardData
       imageUrl: primary?.image_url ?? p.product_images?.[0]?.image_url ?? null,
       moq: p.moq,
       b2cMoq: p.b2c_moq,
+      hasVariants: (p.product_variants ?? []).some((v) => v.is_active !== false),
       lowStockThreshold: p.low_stock_threshold,
     };
   });

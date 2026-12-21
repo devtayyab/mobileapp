@@ -11,6 +11,8 @@ import { ArrowLeft, ShoppingCart, Store, MapPin, Star, Package, Minus, Plus, Tag
 import { Colors, Palette } from '@/constants/Colors';
 import { useCurrency } from '@/contexts/CurrencyContext';
 import { useTheme } from '@/contexts/ThemeContext';
+import { findVariant, purchaseTerms, sellingModeOf, wholesaleLevels } from '@/lib/pricing';
+import { loadProductTerms, type ProductTerms } from '@/lib/product-terms';
 
 const COLOR_HEX_MAP: Record<string, string> = {
   black: '#000000',
@@ -38,8 +40,10 @@ interface Product {
   id: string;
   name: string;
   description: string;
-  b2c_price: number;
+  /** Empty on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
+  selling_mode?: string | null;
   currency: string;
   stock_quantity: number;
   /** Wholesale (B2B) minimum order quantity. */
@@ -69,6 +73,10 @@ export default function ProductDetail() {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
+  // Wholesale price levels and variations of this product.
+  const [terms, setTerms] = useState<ProductTerms>({ tiers: [], variants: [] });
+  // Units of this product already in the cart: minimums and price levels count them too.
+  const [inCartQty, setInCartQty] = useState(0);
   const [selectedColor, setSelectedColor] = useState<string>('');
   const [selectedSize, setSelectedSize] = useState<string>('');
   const [addingToCart, setAddingToCart] = useState(false);
@@ -84,6 +92,23 @@ export default function ProductDetail() {
     loadProduct();
     loadReviews();
   }, [id]);
+
+  useEffect(() => {
+    loadInCart();
+  }, [id, user?.id]);
+
+  const loadInCart = async () => {
+    if (!user) {
+      setInCartQty(0);
+      return;
+    }
+    const { data } = await supabase
+      .from('cart_items')
+      .select('quantity')
+      .eq('user_id', user.id)
+      .eq('product_id', id);
+    setInCartQty((data ?? []).reduce((sum: number, row: any) => sum + (row.quantity || 0), 0));
+  };
 
   const loadReviews = async () => {
     try {
@@ -124,8 +149,13 @@ export default function ProductDetail() {
       if (error) throw error;
       setProduct(data);
       if (data) {
-        const isB2BUser = profile?.role === 'b2b' && data.b2b_price;
-        setQuantity(isB2BUser ? (data.moq || 1) : (data.b2c_moq || 1));
+        const loadedTerms = await loadProductTerms(supabase, String(id));
+        setTerms(loadedTerms);
+        // Start at the minimum for this buyer. With variations the minimum is
+        // met across all of them together, so a single one starts at 1.
+        const wholesaleFirst = sellingModeOf(data) === 'wholesale'
+          || (profile?.role === 'b2b' && sellingModeOf(data) === 'both');
+        setQuantity(loadedTerms.variants.length > 0 ? 1 : wholesaleFirst ? (data.moq || 1) : (data.b2c_moq || 1));
         if (data.specifications?.colors && Array.isArray(data.specifications.colors) && data.specifications.colors.length > 0) {
           setSelectedColor(data.specifications.colors[0]);
         }
@@ -239,10 +269,25 @@ export default function ProductDetail() {
     }
   };
 
-  const getPrice = () => {
-    if (!product) return 0;
-    if (profile?.role === 'b2b' && product.b2b_price) return product.b2b_price;
-    return product.b2c_price;
+  /**
+   * What the buyer has chosen and what it costs. Mirrors the server rule
+   * (lib/pricing.ts); the server still decides the charge at checkout.
+   */
+  const getSelection = () => {
+    if (!product) return null;
+    const isBusiness = profile?.role === 'b2b';
+    const hasVariants = terms.variants.length > 0;
+    const variant = hasVariants ? findVariant(terms.variants, selectedColor, selectedSize) : null;
+    const buy = purchaseTerms(product, terms.tiers, isBusiness, inCartQty + quantity, variant);
+    const stock = hasVariants ? (variant?.stock_quantity ?? 0) : (product.stock_quantity || 0);
+    const blockedReason = !buy.purchasable
+      ? (buy.reason || 'This product is not available for your account')
+      : hasVariants && !variant
+        ? 'This combination is not available'
+        : stock <= 0
+          ? t.outOfStock
+          : null;
+    return { isBusiness, hasVariants, variant, buy, stock, blockedReason };
   };
 
   const getImages = () => {
@@ -258,24 +303,48 @@ export default function ProductDetail() {
       router.push('/(auth)/login');
       return;
     }
+    const selection = getSelection();
+    if (!selection || selection.blockedReason) return;
     setAddingToCart(true);
     try {
-      const { data: existingItem } = await supabase
+      // One cart row per product AND variation.
+      let existingQuery = supabase
         .from('cart_items').select('*')
-        .eq('user_id', user.id).eq('product_id', id).maybeSingle();
+        .eq('user_id', user.id).eq('product_id', id);
+      existingQuery = selection.variant
+        ? existingQuery.eq('variant_id', selection.variant.id)
+        : existingQuery.is('variant_id', null);
+      const { data: existingItem, error: findError } = await existingQuery.maybeSingle();
+      if (findError) throw findError;
+
+      const nextQuantity = (existingItem?.quantity || 0) + quantity;
+      if (nextQuantity > selection.stock) {
+        Alert.alert(
+          t.outOfStock,
+          existingItem
+            ? `Only ${selection.stock} available and you already have ${existingItem.quantity} in your cart.`
+            : `Only ${selection.stock} available.`
+        );
+        return;
+      }
 
       if (existingItem) {
-        await supabase.from('cart_items')
-          .update({ quantity: existingItem.quantity + quantity })
+        const { error } = await supabase.from('cart_items')
+          .update({ quantity: nextQuantity })
           .eq('id', existingItem.id);
+        if (error) throw error;
       } else {
-        await supabase.from('cart_items').insert({
-          user_id: user.id, product_id: id, quantity, price: getPrice(),
+        const { error } = await supabase.from('cart_items').insert({
+          user_id: user.id, product_id: id, quantity,
+          price: selection.buy.unitPrice ?? 0,
+          variant_id: selection.variant?.id ?? null,
         });
+        if (error) throw error;
       }
       router.push('/(tabs)/cart');
     } catch (error) {
       console.error('Error adding to cart:', error);
+      Alert.alert('Error', 'Could not add to cart. Please try again.');
     } finally {
       setAddingToCart(false);
     }
@@ -323,11 +392,22 @@ export default function ProductDetail() {
   }
 
   const images = getImages();
-  const price = getPrice();
-  const isB2B = profile?.role === 'b2b' && product.b2b_price;
+  const selection = getSelection()!;
+  const { buy, stock, blockedReason, hasVariants, variant } = selection;
+  const price = buy.unitPrice ?? 0;
+  const isB2B = buy.purchasable && buy.isWholesale;
   const isLowStock = product.stock_quantity > 0 && product.stock_quantity < 10;
-  // Wholesale buyers must meet the wholesale minimum, everyone else the retail one.
-  const effectiveMOQ = isB2B ? (product.moq || 1) : (product.b2c_moq || 1);
+  const sellingMode = sellingModeOf(product);
+  const wholesaleMOQ = product.moq || 1;
+  // The minimum this buyer must reach. On a product sold both ways a business
+  // buyer may order below the wholesale minimum, at the retail price.
+  const requiredMOQ = sellingMode === 'wholesale' ? wholesaleMOQ : (product.b2c_moq || 1);
+  // With variations the minimum is met across all of them together (the cart
+  // checks the total), so one variation can be added from 1.
+  const effectiveMOQ = hasVariants ? 1 : Math.max(1, Math.min(requiredMOQ, Math.max(stock, 1)));
+  // The wholesale price ladder, shown to business accounts only.
+  const priceLevels = selection.isBusiness ? wholesaleLevels(product, terms.tiers, variant) : [];
+  const countedQty = inCartQty + quantity;
 
   return (
     <View style={[styles.container, language.rtl && { direction: 'rtl' }]}>
@@ -436,7 +516,7 @@ export default function ProductDetail() {
 
           <View style={[styles.priceRow, language.rtl && { flexDirection: 'row-reverse' }]}>
             <Text style={[styles.mainPrice, isB2B ? styles.mainPriceB2B : null]}>
-              {formatPrice(price)}
+              {buy.purchasable ? formatPrice(price) : 'Business accounts only'}
             </Text>
             {isB2B && (
               <View style={[styles.wholesaleTag, language.rtl && { flexDirection: 'row-reverse' }]}>
@@ -445,6 +525,32 @@ export default function ProductDetail() {
               </View>
             )}
           </View>
+
+          {priceLevels.length > 0 && (
+            <View style={styles.levelsCard}>
+              <Text style={styles.levelsTitle}>Wholesale prices</Text>
+              {priceLevels.map((level, index) => {
+                const next = priceLevels[index + 1];
+                const reached = isB2B && countedQty >= level.minQuantity && (!next || countedQty < next.minQuantity);
+                return (
+                  <View key={level.minQuantity} style={[styles.levelRow, reached && styles.levelRowActive]}>
+                    <Text style={[styles.levelQty, reached && styles.levelTextActive]}>
+                      {next ? `${level.minQuantity} – ${next.minQuantity - 1} units` : `${level.minQuantity}+ units`}
+                    </Text>
+                    <Text style={[styles.levelPrice, reached && styles.levelTextActive]}>
+                      {formatPrice(level.unitPrice)}
+                    </Text>
+                  </View>
+                );
+              })}
+              <Text style={styles.levelsNote}>
+                {hasVariants
+                  ? 'Counted on the total of this product across all options in your order.'
+                  : 'The price of the level reached applies to the whole quantity.'}
+                {sellingMode === 'both' ? ` Below ${wholesaleMOQ} units the retail price applies.` : ''}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.supplierCard}>
             <View style={[styles.supplierHeader, language.rtl && { flexDirection: 'row-reverse' }]}>
@@ -604,11 +710,20 @@ export default function ProductDetail() {
 
           <View style={[styles.section, language.rtl && { alignItems: 'flex-end' }]}>
             <Text style={[styles.sectionTitle, language.rtl && { textAlign: 'right' }]}>{t.quantity}</Text>
-            {effectiveMOQ > 1 && (
+            {requiredMOQ > 1 && buy.purchasable && (
               <View style={[styles.moqBanner, language.rtl && { flexDirection: 'row-reverse' }]}>
                 <Tag size={13} color="#1D4ED8" />
                 <Text style={[styles.moqBannerText, language.rtl && { textAlign: 'right' }]}>
-                  {t.minOrderQuantity.replace('{count}', effectiveMOQ.toString())}
+                  {t.minOrderQuantity.replace('{count}', requiredMOQ.toString())}
+                  {hasVariants ? ' (all options together)' : ''}
+                </Text>
+              </View>
+            )}
+            {blockedReason && blockedReason !== t.outOfStock && (
+              <View style={[styles.moqBanner, language.rtl && { flexDirection: 'row-reverse' }]}>
+                <Tag size={13} color="#B45309" />
+                <Text style={[styles.moqBannerText, { color: '#B45309' }, language.rtl && { textAlign: 'right' }]}>
+                  {blockedReason}
                 </Text>
               </View>
             )}
@@ -624,13 +739,13 @@ export default function ProductDetail() {
                 <Text style={styles.qtyValue}>{quantity}</Text>
               </View>
               <TouchableOpacity
-                style={[styles.qtyBtn, quantity >= product.stock_quantity && styles.qtyBtnDisabled]}
-                onPress={() => setQuantity(Math.min(product.stock_quantity, quantity + 1))}
-                disabled={quantity >= product.stock_quantity}
+                style={[styles.qtyBtn, quantity >= stock && styles.qtyBtnDisabled]}
+                onPress={() => setQuantity(Math.max(effectiveMOQ, Math.min(stock, quantity + 1)))}
+                disabled={quantity >= stock}
               >
-                <Plus size={18} color={quantity >= product.stock_quantity ? '#CBD5E1' : '#111827'} />
+                <Plus size={18} color={quantity >= stock ? '#CBD5E1' : '#111827'} />
               </TouchableOpacity>
-              <Text style={styles.qtyMax}>{t.available.replace('{count}', product.stock_quantity.toString())}</Text>
+              <Text style={styles.qtyMax}>{t.available.replace('{count}', stock.toString())}</Text>
             </View>
           </View>
         </View>
@@ -644,9 +759,9 @@ export default function ProductDetail() {
           <Text style={styles.footerTotalAmount}>{formatPrice(price * quantity)}</Text>
         </View>
         <TouchableOpacity
-          style={[styles.addToCartBtn, (addingToCart || product.stock_quantity === 0) && styles.addToCartBtnDisabled, language.rtl && { flexDirection: 'row-reverse' }]}
+          style={[styles.addToCartBtn, (addingToCart || !!blockedReason) && styles.addToCartBtnDisabled, language.rtl && { flexDirection: 'row-reverse' }]}
           onPress={handleAddToCart}
-          disabled={addingToCart || product.stock_quantity === 0}
+          disabled={addingToCart || !!blockedReason}
         >
           {addingToCart ? (
             <ActivityIndicator color="#FFF" size="small" />
@@ -654,7 +769,7 @@ export default function ProductDetail() {
             <>
               <ShoppingCart size={20} color="#FFF" />
               <Text style={styles.addToCartBtnText}>
-                {product.stock_quantity === 0 ? t.outOfStock : t.addToCart}
+                {blockedReason === t.outOfStock ? t.outOfStock : blockedReason ? 'Unavailable' : t.addToCart}
               </Text>
             </>
           )}
@@ -813,6 +928,20 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     backgroundColor: 'rgba(0, 168, 107, 0.15)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
   },
   wholesaleTagText: { fontSize: 11, fontWeight: '700', color: Colors.secondary },
+  levelsCard: {
+    borderWidth: 1, borderColor: Colors.border.medium, borderRadius: 12,
+    backgroundColor: Colors.background.secondary, padding: 12, marginBottom: 16,
+  },
+  levelsTitle: { fontSize: 13, fontWeight: '700', color: Colors.text.primary, marginBottom: 6 },
+  levelRow: {
+    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+    paddingVertical: 7, paddingHorizontal: 8, borderRadius: 8,
+  },
+  levelRowActive: { backgroundColor: Colors.secondary + '18' },
+  levelQty: { fontSize: 13, color: Colors.text.secondary, fontWeight: '600' },
+  levelPrice: { fontSize: 14, color: Colors.text.primary, fontWeight: '700' },
+  levelTextActive: { color: Colors.secondary },
+  levelsNote: { fontSize: 11, color: Colors.text.tertiary, marginTop: 6 },
   supplierCard: {
     backgroundColor: Colors.background.secondary, borderRadius: 14, padding: 14, marginBottom: 16,
     borderWidth: 1, borderColor: Colors.border.medium,

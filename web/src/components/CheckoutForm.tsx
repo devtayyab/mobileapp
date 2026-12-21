@@ -3,10 +3,13 @@
 /**
  * Web port of mobile `app/checkout.tsx`.
  *
- * The Stripe Elements flow below is the one that already worked on web and is
- * preserved verbatim in ordering and payloads:
- *   create-payment-intent edge fn -> confirmCardPayment ->
- *   orders -> order_items -> stock decrement -> payments -> clear cart_items
+ * Placing an order is decided on the server, not here:
+ *   checkout_begin (prices the cart, checks minimums + stock, holds the stock)
+ *   -> create-payment-intent (charges the server's total)
+ *   -> confirmCardPayment
+ *   -> complete-checkout (verifies the payment with Stripe, creates the order)
+ * The browser never sends a price or writes an order row. The figures on this
+ * screen come from `checkout_quote`, the same calculation the charge uses.
  *
  * Schema notes (verified against the mobile source, migrations are stale):
  *  - `payments` uses payment_gateway + payment_method (no stripe intent column)
@@ -20,13 +23,14 @@ import { CardElement, Elements, useElements, useStripe } from '@stripe/react-str
 import { motion } from 'framer-motion';
 import { AlertTriangle, CreditCard, Globe, MapPin, ShoppingBag } from 'lucide-react';
 import Link from 'next/link';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/client';
 import { getStripe } from '@/lib/stripe';
 import { useCart } from '@/providers/CartProvider';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { useCurrency } from '@/providers/CurrencyProvider';
 import { useToast } from '@/providers/ToastProvider';
-import { getVariantsForProduct, clearCartVariants } from '@/lib/cart-variants';
+import { getCartVariants, clearCartVariants } from '@/lib/cart-variants';
 import {
   Button,
   EmptyState,
@@ -53,11 +57,12 @@ import type { Country } from '@/types/database';
 import { supplierShipsTo, type SupplierShippingScope } from '@shared/constants/ShippingRegions';
 
 const CART_SELECT = `
-  id, product_id, quantity,
+  id, product_id, variant_id, quantity,
   products (
     id, name, b2c_price, b2b_price, currency, supplier_id, shipping_cost,
     suppliers (id, business_name, user_id)
-  )
+  ),
+  product_variants (id, name)
 `;
 
 /**
@@ -79,6 +84,49 @@ function cartCurrencies(rows: CheckoutCartRow[]): string[] {
         .map((code) => code.toUpperCase())
     ),
   ];
+}
+
+/** What `checkout_quote` / `checkout_begin` return (amounts in the order currency). */
+type CheckoutQuote = {
+  ok: boolean;
+  errors?: { code: string; message: string; product_id?: string }[];
+  currency: string;
+  lines?: {
+    product_id: string;
+    variant_id?: string | null;
+    product_name: string;
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+  }[];
+  suppliers?: { supplier_id: string | null; shipping_fee: number; delivery_days: number | null }[];
+  subtotal: number;
+  shipping_fee: number;
+  vat_amount: number;
+  total: number;
+};
+
+/** The colour / size picked per product, in the shape the server expects. */
+function variantSelections() {
+  return getCartVariants().map((v) => ({
+    product_id: v.productId,
+    color: v.color ?? '',
+    size: v.size ?? '',
+    quantity: v.quantity,
+  }));
+}
+
+/** The `error` text an edge function returned alongside a non-2xx status. */
+async function functionErrorMessage(error: unknown): Promise<string | null> {
+  if (!error) return null;
+  try {
+    const context = (error as { context?: Response }).context;
+    const body = context ? await context.clone().json() : null;
+    if (body?.error) return String(body.error);
+  } catch {
+    // not JSON — fall through to the generic message
+  }
+  return error instanceof Error ? error.message : null;
 }
 
 export default function CheckoutForm({
@@ -354,15 +402,56 @@ function CheckoutInner({
     };
   }, [selectedCountry, cartItems]);
 
-  /** Mobile: b2b pricing only when the role is b2b AND b2b_price is set. */
+  /* ── The server's own pricing of this cart ───────────────────────────── */
+  const [quote, setQuote] = useState<CheckoutQuote | null>(null);
+  const orderCurrency = activeCurrency?.code ?? 'USD';
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const run = async () => {
+      // The generated Database type does not declare this function.
+      const supabase = createClient() as unknown as SupabaseClient;
+      const { data, error: quoteError } = await supabase.rpc('checkout_quote', {
+        p_country_id: countryId || null,
+        p_currency: orderCurrency,
+        p_variants: variantSelections(),
+      });
+
+      if (cancelled) return;
+      setQuote(quoteError ? null : (data as CheckoutQuote));
+    };
+
+    void run();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [countryId, orderCurrency, cartItems]);
+
+  /*
+    Every amount on this screen is rendered by formatPrice(), which multiplies a
+    base (USD) figure by the display rate. The quote is already in the order
+    currency, so its figures are divided by that same rate first — the two
+    cancel out and the buyer sees exactly what the server will charge.
+  */
+  const displayRate = activeCurrency?.rate || 1;
+  const toBase = useCallback((amount: number) => amount / displayRate, [displayRate]);
+
+  /** Server price for the line; the client-side figure only until it arrives. */
   const unitPrice = useCallback(
     (row: CheckoutCartRow) => {
+      const line = quote?.lines?.find(
+        (l) => l.product_id === row.product_id && (l.variant_id ?? null) === (row.variant_id ?? null)
+      );
+      if (line) return toBase(line.unit_price);
+
       const p = row.products;
       if (!p) return 0;
       if (isB2B && p.b2b_price) return p.b2b_price;
-      return p.b2c_price;
+      return p.b2c_price ?? 0;
     },
-    [isB2B]
+    [isB2B, quote, toBase]
   );
 
   /* ── One package per supplier ────────────────────────────────────────── */
@@ -397,19 +486,36 @@ function CheckoutInner({
       }
     }
 
-    return Array.from(map.values());
-  }, [cartItems, selectedCountry, supplierRates, supplierScopes]);
+    const result = Array.from(map.values());
+
+    // The server's shipping figure per supplier replaces the estimate.
+    for (const pkg of result) {
+      const quoted = quote?.suppliers?.find((s) => s.supplier_id === pkg.supplierId);
+      if (quoted) pkg.shippingFee = toBase(quoted.shipping_fee);
+    }
+
+    return result;
+  }, [cartItems, selectedCountry, supplierRates, supplierScopes, quote, toBase]);
 
   /** Suppliers in the cart that do not deliver to the chosen country. */
   const blockedPackages = packages.filter((pkg) => !pkg.shipsToDestination);
 
-  const subtotal = cartItems.reduce((sum, row) => sum + unitPrice(row) * row.quantity, 0);
-  const shippingFee = packages.reduce((sum, pkg) => sum + pkg.shippingFee, 0);
+  // Client-side estimate, shown only for the moment before the quote arrives.
+  const estSubtotal = cartItems.reduce((sum, row) => sum + unitPrice(row) * row.quantity, 0);
+  const estShipping = packages.reduce((sum, pkg) => sum + pkg.shippingFee, 0);
   const vatIncluded = selectedCountry?.vat_type === 'included';
-  const vatAmount =
-    selectedCountry && !vatIncluded ? (subtotal * selectedCountry.vat_percentage) / 100 : 0;
-  const total = subtotal + shippingFee + vatAmount;
-  const currency = activeCurrency?.code ?? cartItems[0]?.products?.currency ?? 'USD';
+  const estVat =
+    selectedCountry && !vatIncluded ? (estSubtotal * selectedCountry.vat_percentage) / 100 : 0;
+
+  const hasQuote = quote != null && typeof quote.total === 'number' && (quote.lines?.length ?? 0) > 0;
+  const subtotal = hasQuote ? toBase(quote.subtotal) : estSubtotal;
+  const shippingFee = hasQuote ? toBase(quote.shipping_fee) : estShipping;
+  const vatAmount = hasQuote ? toBase(quote.vat_amount) : estVat;
+  const total = hasQuote ? toBase(quote.total) : estSubtotal + estShipping + estVat;
+  const currency = orderCurrency;
+
+  /** Why the server would refuse this cart right now (minimums, stock, …). */
+  const quoteProblems = (quote?.errors ?? []).filter((e) => e.code !== 'EMPTY_CART');
 
   /*
     The parent blocks a mixed-currency cart before rendering this form, so this
@@ -465,349 +571,99 @@ function CheckoutInner({
 
     setPlacing(true);
 
+    // The generated Database type does not declare the checkout functions.
+    const supabase = createClient() as unknown as SupabaseClient;
+    let sessionId: string | null = null;
+    let charged = false;
+
     try {
-      const supabase = createClient();
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) throw new Error('Not signed in');
+      // 1. The server prices the cart, checks minimums and stock, and holds
+      //    the stock while the card is charged.
+      const { data: begun, error: beginError } = await supabase.rpc('checkout_begin', {
+        p_country_id: selectedCountry.id,
+        p_address: address,
+        p_currency: orderCurrency,
+        p_variants: variantSelections(),
+      });
 
-      const orderNumber = `ORD-${Date.now()}`;
-      const activeRate = activeCurrency?.rate ?? 1;
+      if (beginError) throw new Error(beginError.message);
 
-      // Resolve effective per-supplier commission rates (default: 11% retail / 6% B2B,
-      // or Super Admin's global / per-supplier custom rates).
-      const defaultFallbackRate = isB2B ? 0.06 : 0.11;
-      const supplierCommissionMap = new Map<string, number>();
-      let globalDefaultRate = defaultFallbackRate;
-
-      try {
-        const supplierIds = Array.from(
-          new Set(
-            cartItems
-              .map((row) => row.products?.supplier_id)
-              .filter((id): id is string => Boolean(id))
-          )
+      const session = begun as CheckoutQuote & { session_id?: string; order_number?: string };
+      if (!session?.ok || !session.session_id) {
+        setQuote(session ?? null);
+        throw new Error(
+          (session?.errors ?? []).map((e) => e.message).join(' ') ||
+            'Your cart could not be checked out. Please review it and try again.'
         );
-        const [{ data: globalRates }, { data: suppRates }] = await Promise.all([
-          (supabase.rpc as any)('get_platform_commission_rates'),
-          supplierIds.length > 0
-            ? (supabase.rpc as any)('get_supplier_commission_rates', {
-                p_supplier_ids: supplierIds,
-              })
-            : Promise.resolve({ data: [] }),
-        ]);
-
-        if (globalRates) {
-          const pct = isB2B
-            ? Number(globalRates.b2b_commission_rate)
-            : Number(globalRates.retail_commission_rate);
-          if (Number.isFinite(pct) && pct >= 0 && pct <= 100) {
-            globalDefaultRate = pct / 100;
-          }
-        }
-
-        if (Array.isArray(suppRates)) {
-          for (const r of suppRates) {
-            const pct = isB2B ? Number(r.b2b_rate) : Number(r.retail_rate);
-            if (r.supplier_id && Number.isFinite(pct) && pct >= 0 && pct <= 100) {
-              supplierCommissionMap.set(r.supplier_id, pct / 100);
-            }
-          }
-        }
-      } catch (rateErr) {
-        console.warn('Using fallback commission rates:', rateErr);
       }
+      sessionId = session.session_id;
 
-      const rateForSupplier = (suppId: string | undefined) =>
-        (suppId ? supplierCommissionMap.get(suppId) : undefined) ?? globalDefaultRate;
-
-      const convertedTotal = Math.round(total * activeRate * 100) / 100;
-      const convertedSubtotal = Math.round(subtotal * activeRate * 100) / 100;
-      const convertedShippingFee = Math.round(shippingFee * activeRate * 100) / 100;
-      const convertedVatAmount = Math.round(vatAmount * activeRate * 100) / 100;
-
-      // Exact per-supplier shipping breakdown (in order currency) so instant Stripe
-      // transfers send each supplier their exact shipping fee.
-      const supplierShippingBreakdown: Record<string, number> = {};
-      for (const pkg of packages) {
-        if (pkg.supplierId && pkg.supplierId !== 'unknown') {
-          supplierShippingBreakdown[pkg.supplierId] =
-            Math.round(pkg.shippingFee * activeRate * 100) / 100;
-        }
-      }
-
-      const uniqueCartSupplierIds = Array.from(
-        new Set(cartItems.map((r) => r.products?.supplier_id).filter(Boolean))
-      );
-      const singleSupplierId =
-        uniqueCartSupplierIds.length === 1 ? uniqueCartSupplierIds[0] : undefined;
-
+      // 2. A payment for exactly the server's total.
       const { data: intentData, error: intentError } = await supabase.functions.invoke(
         'create-payment-intent',
-        {
-          body: {
-            amount: convertedTotal,
-            currency: currency.toLowerCase(),
-            supplier_id: singleSupplierId,
-            is_b2b: isB2B,
-            order_number: orderNumber,
-          },
-        }
+        { body: { checkout_session_id: sessionId } }
       );
 
       if (intentError || !intentData?.clientSecret) {
-        throw new Error(intentError?.message ?? 'Failed to initialize payment');
+        throw new Error(
+          (await functionErrorMessage(intentError)) ?? 'Failed to initialize payment'
+        );
       }
 
-      const { paymentIntent, error: confirmError } = await stripe.confirmCardPayment(
-        intentData.clientSecret,
-        {
-          payment_method: { card: cardElement },
-        }
-      );
+      const { error: confirmError } = await stripe.confirmCardPayment(intentData.clientSecret, {
+        payment_method: { card: cardElement },
+      });
 
       if (confirmError) {
         throw new Error(confirmError.message ?? 'Payment failed');
       }
+      charged = true;
 
-      const confirmedPaymentIntentId: string | null =
-        paymentIntent?.id ?? intentData.paymentIntentId ?? null;
-
-      const fullAddress = { ...address, country: selectedCountry.name };
-
-      // Compile detailed order variant notes (e.g. 2 blue shoes size 38, 2 red shoes size 42)
-      const orderSummaryNotes = cartItems
-        .filter((row) => row.products)
-        .map((row) => {
-          const variants = getVariantsForProduct(row.product_id);
-          const varText =
-            variants.length > 0
-              ? variants
-                  .map(
-                    (v) =>
-                      `${v.quantity}x [${v.color ? `Colour: ${v.color}` : ''}${v.color && v.size ? ', ' : ''}${v.size ? `Size: ${v.size}` : ''}]`
-                  )
-                  .join(', ')
-              : `${row.quantity}x`;
-          return `${row.products!.name}: ${varText}`;
-        })
-        .join(' | ');
-
-      // Pre-compute line items so order.platform_commission matches the exact
-      // sum of per-supplier commissions (supporting custom per-supplier rates).
-      const draftOrderItems = cartItems
-        .filter((row) => row.products)
-        .flatMap((row) => {
-          const variants = getVariantsForProduct(row.product_id);
-          const convertedUnitPrice = Math.round(unitPrice(row) * activeRate * 100) / 100;
-          const itemCommRate = rateForSupplier(row.products!.supplier_id);
-          const itemSuppRate = 1 - itemCommRate;
-
-          if (variants.length > 0) {
-            return variants.map((v) => {
-              const details = [
-                v.color ? `Colour: ${v.color}` : '',
-                v.size ? `Size: ${v.size}` : '',
-              ]
-                .filter(Boolean)
-                .join(', ');
-              const fullProductName = details
-                ? `${row.products!.name} (${details})`
-                : row.products!.name;
-
-              const lineSubtotal = Math.round(convertedUnitPrice * v.quantity * 100) / 100;
-              const lineCommission = Math.round(lineSubtotal * itemCommRate * 100) / 100;
-              const lineSupplierAmount = Math.round((lineSubtotal - lineCommission) * 100) / 100;
-              return {
-                product_id: row.product_id,
-                supplier_id: row.products!.supplier_id,
-                product_name: fullProductName,
-                quantity: v.quantity,
-                unit_price: convertedUnitPrice,
-                subtotal: lineSubtotal,
-                supplier_amount: lineSupplierAmount,
-                platform_commission: lineCommission,
-              };
-            });
-          }
-
-          const lineSubtotal = Math.round(convertedUnitPrice * row.quantity * 100) / 100;
-          const lineCommission = Math.round(lineSubtotal * itemCommRate * 100) / 100;
-          const lineSupplierAmount = Math.round(lineSubtotal * itemSuppRate * 100) / 100;
-          return [
-            {
-              product_id: row.product_id,
-              supplier_id: row.products!.supplier_id,
-              product_name: row.products!.name,
-              quantity: row.quantity,
-              unit_price: convertedUnitPrice,
-              subtotal: lineSubtotal,
-              supplier_amount: Math.round((lineSubtotal - lineCommission) * 100) / 100 || lineSupplierAmount,
-              platform_commission: lineCommission,
-            },
-          ];
-        });
-
-      const convertedCommission =
-        Math.round(
-          draftOrderItems.reduce((sum, item) => sum + item.platform_commission, 0) * 100
-        ) / 100;
-
-      const baseOrderPayload = {
-        order_number: orderNumber,
-        user_id: user.id,
-        status: 'pending',
-        subtotal: convertedSubtotal,
-        tax: 0,
-        shipping_fee: convertedShippingFee,
-        vat_amount: convertedVatAmount,
-        shipping_country_id: selectedCountry.id,
-        platform_commission: convertedCommission,
-        total: convertedTotal,
-        currency,
-        shipping_address: fullAddress,
-        billing_address: fullAddress,
-        notes: orderSummaryNotes || null,
-      };
-
-      let { data: order, error: orderError } = await supabase
-        .from('orders')
-        .insert({
-          ...baseOrderPayload,
-          supplier_shipping_breakdown: supplierShippingBreakdown,
-        })
-        .select()
-        .single();
-
-      // Fallback if supplier_shipping_breakdown migration hasn't been applied yet
-      if (orderError && orderError.message?.includes('supplier_shipping_breakdown')) {
-        const retry = await supabase
-          .from('orders')
-          .insert(baseOrderPayload)
-          .select()
-          .single();
-        order = retry.data;
-        orderError = retry.error;
-      }
-
-      if (orderError || !order) throw new Error(orderError?.message ?? 'Failed to create order');
-
-      const orderItems = draftOrderItems.map((item) => ({
-        ...item,
-        order_id: order.id,
-      }));
-
-      const { error: itemsError } = await supabase.from('order_items').insert(orderItems);
-      if (itemsError) throw new Error(itemsError.message);
-
-      // Suppliers are notified by the database itself when the line items land
-      // (trigger `on_new_order_items_notify_suppliers`), so it cannot be skipped
-      // by a closed tab or blocked by the buyer's row-level permissions.
-
-      /*
-       * From here on the card is already charged and the order + line items
-       * exist, so a failure must NOT abort the flow — it is surfaced as a
-       * warning on the success screen instead. A missing `payments` row is an
-       * unreconciled charge, so it is called out explicitly.
-       */
-      const issues: string[] = [];
-
-      // Safe stock decrement (RPC or graceful update)
-      await Promise.all(
-        cartItems.map(async (row) => {
-          try {
-            const { error: rpcError } = await (supabase.rpc as any)('decrement_product_stock_safe', {
-              p_product_id: row.product_id,
-              p_quantity: row.quantity,
-            });
-            if (!rpcError) return true;
-
-            const { data: p } = await supabase
-              .from('products')
-              .select('stock_quantity')
-              .eq('id', row.product_id)
-              .maybeSingle();
-
-            if (p && typeof p.stock_quantity === 'number') {
-              await supabase
-                .from('products')
-                .update({ stock_quantity: Math.max(0, p.stock_quantity - row.quantity) })
-                .eq('id', row.product_id);
-            }
-            return true;
-          } catch {
-            return true;
-          }
-        })
+      // 3. The server confirms the payment with Stripe and creates the order.
+      const { data: completed, error: completeError } = await supabase.functions.invoke(
+        'complete-checkout',
+        { body: { checkout_session_id: sessionId } }
       );
 
-      const { data: paymentRows, error: paymentError } = await supabase
-        .from('payments')
-        .insert({
-          order_id: order.id,
-          payment_gateway: 'stripe',
-          payment_method: 'card',
-          transaction_id: confirmedPaymentIntentId,
-          amount: convertedTotal,
-          currency,
-          status: 'completed',
-          completed_at: new Date().toISOString(),
-        })
-        .select('id');
+      if (completeError || !completed?.order_id) {
+        const detail = await functionErrorMessage(completeError);
+        // Refunded because the goods sold out mid-payment: say exactly that.
+        if (detail && /refunded/i.test(detail)) throw new Error(detail);
 
-      if (paymentError || !paymentRows || paymentRows.length === 0) {
-        console.error(
-          'Payment record insert failed for order',
-          order.id,
-          paymentError ?? 'no row was inserted'
-        );
-        issues.push('the payment receipt could not be recorded');
-      }
-
-      // Trigger instant Stripe Connect payment split (Separate Charges & Transfers):
-      // Platform retains Commission + VAT; each Supplier receives (Items Net + Shipping Fee).
-      if (confirmedPaymentIntentId) {
-        try {
-          const { error: splitError } = await supabase.functions.invoke(
-            'process-order-transfers',
-            {
-              body: {
-                order_id: order.id,
-                payment_intent_id: confirmedPaymentIntentId,
-              },
-            }
-          );
-          if (splitError) {
-            console.error('Instant split transfer warning:', splitError);
-          }
-        } catch (splitErr) {
-          console.error('Failed to invoke process-order-transfers:', splitErr);
-        }
-      }
-
-      const { data: clearedRows, error: cartError } = await supabase
-        .from('cart_items')
-        .delete()
-        .eq('user_id', user.id)
-        .select('id');
-
-      // The cart is non-empty by the time this screen renders, so a zero-row
-      // delete means the statement never reached the rows.
-      if (cartError || !clearedRows || clearedRows.length === 0) {
-        console.error(
-          'Could not clear the cart after checkout:',
-          cartError ?? 'no rows were deleted'
-        );
-        issues.push('your cart could not be emptied');
+        // Paid, but the confirmation did not come back. The order is created
+        // from Stripe's own notification, so do not ask the buyer to pay again.
+        clear();
+        clearCartVariants();
+        void refresh();
+        setPlaced({
+          id: null,
+          number: session.order_number ?? '',
+          total: session.total,
+          currency: session.currency,
+          issues: [
+            'your payment went through, but the order confirmation is taking longer than usual — it will appear under Orders shortly',
+          ],
+        });
+        return;
       }
 
       clear();
       clearCartVariants();
       void refresh();
 
-      setPlaced({ id: order.id, number: orderNumber, total: convertedTotal, currency, issues });
+      setPlaced({
+        id: completed.order_id,
+        number: completed.order_number ?? session.order_number ?? '',
+        total: session.total,
+        currency: session.currency,
+        issues: [],
+      });
     } catch (err) {
+      // Not charged: give the held stock back straight away.
+      if (sessionId && !charged) {
+        void supabase.rpc('checkout_cancel', { p_session_id: sessionId });
+      }
+
       const msg = err instanceof Error ? err.message : 'Something went wrong';
       setError(msg);
       toast({
@@ -1026,11 +882,28 @@ function CheckoutInner({
             </div>
           )}
 
+          {quoteProblems.length > 0 && (
+            <ul className="space-y-1 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm font-bold text-warning">
+              {quoteProblems.map((problem, i) => (
+                <li key={`${problem.code}-${i}`} className="flex items-start gap-2">
+                  <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                  <span>{problem.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <Button
             size="lg"
             fullWidth
             loading={placing}
-            disabled={placing || calculatingRates || !stripe || mixedCurrencies.length > 1}
+            disabled={
+              placing ||
+              calculatingRates ||
+              !stripe ||
+              mixedCurrencies.length > 1 ||
+              quoteProblems.length > 0
+            }
             onClick={() => void handlePlaceOrder()}
           >
             {placing

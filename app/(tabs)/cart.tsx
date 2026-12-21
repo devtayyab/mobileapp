@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
   ActivityIndicator, Image, Alert, Platform
@@ -6,21 +6,29 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Trash2, Plus, Minus, ShoppingBag, ArrowRight } from 'lucide-react-native';
 import { useCurrency } from '@/contexts/CurrencyContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
+import { purchaseTerms, type PriceTier, type PricedVariant } from '@/lib/pricing';
 
 type CartItem = {
   id: string;
   product_id: string;
+  /** The chosen variation, when the product has variations. */
+  variant_id: string | null;
   quantity: number;
+  product_variants: PricedVariant | null;
   products: {
     id: string;
     name: string;
-    b2c_price: number;
+    /** Empty on a wholesale-only product. */
+    b2c_price: number | null;
     b2b_price: number | null;
+    selling_mode: string | null;
+    moq: number | null;
+    b2c_moq: number | null;
     currency: string;
     stock_quantity: number;
     product_images: Array<{ image_url: string; is_primary: boolean }>;
@@ -34,12 +42,19 @@ export default function CartScreen() {
   const { t, language } = useLanguage();
   const { formatPrice } = useCurrency();
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
+  // Wholesale price levels of the products in the cart.
+  const [tiers, setTiers] = useState<Array<PriceTier & { product_id: string }>>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    if (user) fetchCart();
-    else setLoading(false);
-  }, [user]);
+  // Reload every time the tab is opened, so items added from a product page
+  // (or bought at checkout) are never shown stale.
+  useFocusEffect(
+    useCallback(() => {
+      if (user) fetchCart();
+      else setLoading(false);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [user?.id])
+  );
 
   const fetchCart = async () => {
     setLoading(true);
@@ -49,13 +64,31 @@ export default function CartScreen() {
       const { data: items, error } = await supabase
         .from('cart_items')
         .select(`
-          id, product_id, quantity,
-          products(id, name, b2c_price, b2b_price, currency, stock_quantity,
+          id, product_id, variant_id, quantity,
+          product_variants(id, name, options, sku, stock_quantity, b2c_price, b2b_price, is_active),
+          products(id, name, b2c_price, b2b_price, selling_mode, moq, b2c_moq, currency, stock_quantity,
             product_images(image_url, is_primary, display_order))
         `)
         .eq('user_id', user.id);
       if (error) throw error;
-      if (items) setCartItems(items as any);
+      // A product this account may no longer see comes back without its details.
+      const rows = ((items ?? []) as any[]).filter((row) => row.products) as CartItem[];
+      const productIds = Array.from(new Set(rows.map((row) => row.product_id)));
+      if (productIds.length > 0) {
+        const { data: tierRows } = await supabase
+          .from('product_price_tiers')
+          .select('product_id, variant_id, min_quantity, unit_price')
+          .in('product_id', productIds);
+        setTiers(((tierRows ?? []) as any[]).map((tier) => ({
+          product_id: tier.product_id,
+          variant_id: tier.variant_id,
+          min_quantity: Number(tier.min_quantity),
+          unit_price: Number(tier.unit_price),
+        })));
+      } else {
+        setTiers([]);
+      }
+      setCartItems(rows);
     } catch (error) {
       console.error('Error fetching cart:', error);
     } finally {
@@ -63,10 +96,46 @@ export default function CartScreen() {
     }
   };
 
-  const getPrice = (item: CartItem) => {
-    if (profile?.role === 'b2b' && item.products.b2b_price) return item.products.b2b_price;
-    return item.products.b2c_price;
+  // Minimums and price levels count ALL variations of a product together.
+  const productTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const item of cartItems) {
+      totals[item.product_id] = (totals[item.product_id] || 0) + item.quantity;
+    }
+    return totals;
+  }, [cartItems]);
+
+  /** Mirrors the server rule (lib/pricing.ts); checkout has the final word. */
+  const getTerms = (item: CartItem) =>
+    purchaseTerms(
+      item.products,
+      tiers.filter((tier) => tier.product_id === item.product_id),
+      profile?.role === 'b2b',
+      productTotals[item.product_id] || item.quantity,
+      item.product_variants
+    );
+
+  const getPrice = (item: CartItem) => getTerms(item).unitPrice ?? 0;
+
+  const getStock = (item: CartItem) =>
+    item.variant_id ? (item.product_variants?.stock_quantity ?? 0) : item.products.stock_quantity;
+
+  /** Why this row cannot be ordered as it stands, or null. */
+  const getProblem = (item: CartItem): string | null => {
+    const terms = getTerms(item);
+    if (!terms.purchasable) return terms.reason || 'Not available for your account';
+    if (item.variant_id && (!item.product_variants || item.product_variants.is_active === false)) {
+      return 'This option is no longer available';
+    }
+    const total = productTotals[item.product_id] || item.quantity;
+    if (total < terms.minQuantity) {
+      return `Minimum order is ${terms.minQuantity} units${item.variant_id ? ' in total across options' : ''}`;
+    }
+    if (item.quantity > getStock(item)) return `Only ${getStock(item)} available`;
+    return null;
   };
+
+  const hasProblems = cartItems.some((item) => getProblem(item) !== null);
 
   const getProductImage = (item: CartItem) => {
     const primary = item.products.product_images?.find(img => img.is_primary);
@@ -94,6 +163,9 @@ export default function CartScreen() {
   const renderCartItem = ({ item }: { item: CartItem }) => {
     const imageUrl = getProductImage(item);
     const price = getPrice(item);
+    const terms = getTerms(item);
+    const problem = getProblem(item);
+    const stock = getStock(item);
 
     return (
       <View style={[styles.cartItem, language.rtl && { flexDirection: 'row-reverse' }]}>
@@ -108,12 +180,19 @@ export default function CartScreen() {
         </View>
         <View style={[styles.itemDetails, language.rtl && { alignItems: 'flex-end' }]}>
           <Text style={[styles.itemName, language.rtl && { textAlign: 'right' }]} numberOfLines={2}>{item.products.name}</Text>
-          <Text style={styles.itemPrice}>{formatPrice(price)}</Text>
+          {item.product_variants?.name ? (
+            <Text style={styles.itemVariant}>{item.product_variants.name}</Text>
+          ) : null}
+          <Text style={styles.itemPrice}>
+            {terms.purchasable ? formatPrice(price) : '—'}
+            {terms.purchasable && terms.isWholesale ? <Text style={styles.itemPriceNote}>  {t.wholesalePrice}</Text> : null}
+          </Text>
+          {problem ? <Text style={styles.itemProblem}>{problem}</Text> : null}
           <Text style={styles.itemSubtotal}>{t.subtotal}: {formatPrice(price * item.quantity)}</Text>
           <View style={[styles.qtyRow, language.rtl && { flexDirection: 'row-reverse' }]}>
             <TouchableOpacity
               style={styles.qtyBtn}
-              onPress={() => updateQuantity(item.id, item.quantity - 1, item.products.stock_quantity)}
+              onPress={() => updateQuantity(item.id, item.quantity - 1, Math.max(stock, item.quantity))}
             >
               <Minus size={14} color="#374151" />
             </TouchableOpacity>
@@ -122,7 +201,7 @@ export default function CartScreen() {
             </View>
             <TouchableOpacity
               style={styles.qtyBtn}
-              onPress={() => updateQuantity(item.id, item.quantity + 1, item.products.stock_quantity)}
+              onPress={() => updateQuantity(item.id, item.quantity + 1, stock)}
             >
               <Plus size={14} color="#374151" />
             </TouchableOpacity>
@@ -193,7 +272,14 @@ export default function CartScreen() {
               <Text style={styles.totalLabel}>{t.total}</Text>
               <Text style={styles.totalAmount}>{formatPrice(calculateTotal())}</Text>
             </View>
-            <TouchableOpacity style={[styles.checkoutBtn, language.rtl && { flexDirection: 'row-reverse' }]} onPress={() => router.push('/checkout')}>
+            {hasProblems && (
+              <Text style={styles.itemProblem}>Please fix the highlighted items before checkout.</Text>
+            )}
+            <TouchableOpacity
+              style={[styles.checkoutBtn, hasProblems && { opacity: 0.5 }, language.rtl && { flexDirection: 'row-reverse' }]}
+              onPress={() => router.push('/checkout')}
+              disabled={hasProblems}
+            >
               <Text style={styles.checkoutBtnText}>{t.proceedToCheckout}</Text>
               <ArrowRight size={18} color="#FFF" style={language.rtl && { transform: [{ rotate: '180deg' }] }} />
             </TouchableOpacity>
@@ -255,6 +341,9 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
   itemDetails: { flex: 1, justifyContent: 'space-between' },
   itemName: { fontSize: 14, fontWeight: '600', color: Colors.text.primary, lineHeight: 20 },
   itemPrice: { fontSize: 17, fontWeight: '800', color: Colors.secondary },
+  itemPriceNote: { fontSize: 11, fontWeight: '700', color: Colors.text.tertiary },
+  itemVariant: { fontSize: 12, fontWeight: '600', color: Colors.text.secondary },
+  itemProblem: { fontSize: 12, fontWeight: '600', color: '#B45309' },
   itemSubtotal: { fontSize: 12, color: Colors.text.tertiary },
   qtyRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
   qtyBtn: {

@@ -12,6 +12,8 @@ import {
   type ProductReviewItem,
 } from '@/components/product/ProductReviews';
 import { SimilarProducts } from '@/components/product/SimilarProducts';
+import { loadProductTerms } from '@shared/lib/product-terms';
+import { displayPrice } from '@shared/lib/pricing';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,8 +27,10 @@ type ProductDetailRow = {
   name: string;
   description: string | null;
   sku: string | null;
-  b2c_price: number;
+  /** null on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
+  selling_mode: string | null;
   currency: string;
   stock_quantity: number;
   moq: number | null;
@@ -63,12 +67,12 @@ export default async function ProductDetailPage({
   const supabase = await createClient();
   const { user, profile } = await getAdminProfile();
 
-  const [productRes, reviewsRes] = await Promise.all([
+  const [productRes, reviewsRes, terms] = await Promise.all([
     supabase
       .from('products')
       .select(
         `
-        id, name, description, sku, b2c_price, b2b_price, currency, stock_quantity,
+        id, name, description, sku, b2c_price, b2b_price, selling_mode, currency, stock_quantity,
         moq, b2c_moq, shipping_cost, category_id, supplier_id, specifications,
         categories (name),
         countries!origin_country_id (name),
@@ -87,6 +91,8 @@ export default async function ProductDetailPage({
       .eq('product_id', id)
       .eq('is_approved', true)
       .order('created_at', { ascending: false }),
+    // Wholesale price levels and variations (own SKU, stock and prices).
+    loadProductTerms(supabase, id),
   ]);
 
   const product = productRes.data as unknown as ProductDetailRow | null;
@@ -139,9 +145,10 @@ export default async function ProductDetailPage({
             categoryName={product.categories?.name ?? null}
             originCountry={product.countries?.name ?? null}
             stockQuantity={product.stock_quantity}
-            b2cPrice={product.b2c_price}
-            b2bPrice={product.b2b_price}
-            isB2B={isB2B}
+            price={displayPrice(product, isB2B)}
+            isWholesalePrice={
+              isB2B && product.b2b_price != null && displayPrice(product, isB2B) === product.b2b_price
+            }
             averageRating={averageRating}
             reviewCount={reviews.length}
           />
@@ -156,11 +163,16 @@ export default async function ProductDetailPage({
 
           <ProductPurchasePanel
             productId={product.id}
-            b2cPrice={product.b2c_price}
-            b2bPrice={product.b2b_price}
+            product={{
+              selling_mode: product.selling_mode,
+              b2c_price: product.b2c_price,
+              b2b_price: product.b2b_price,
+              moq: product.moq,
+              b2c_moq: product.b2c_moq,
+            }}
+            tiers={terms.tiers}
+            variants={terms.variants}
             isB2B={isB2B}
-            // Wholesale buyers get the wholesale minimum, everyone else the retail one.
-            moq={isB2B ? product.moq : product.b2c_moq}
             stockQuantity={product.stock_quantity}
             shippingCost={product.shipping_cost}
             specifications={product.specifications}

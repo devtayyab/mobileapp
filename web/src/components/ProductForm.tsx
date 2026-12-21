@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { getOrCreateSupplierId } from '@/lib/supabase/supplier';
@@ -9,6 +9,23 @@ import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 import { Plus, X, Palette, Ruler, Trash2, Upload } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { compressImage } from '@/lib/compress-image';
+import { sellingModeOf, type SellingMode } from '@shared/lib/pricing';
+import {
+  buildVariantDrafts,
+  draftName,
+  saveProductTerms,
+  termsToDrafts,
+  validateTerms,
+  type ProductTerms,
+  type TierDraft,
+  type VariantDraft,
+} from '@shared/lib/product-terms';
+
+const SELLING_OPTIONS: { value: SellingMode; title: string; hint: string }[] = [
+  { value: 'retail', title: 'Retail only', hint: 'Sold to everyone at the retail price.' },
+  { value: 'wholesale', title: 'Wholesale only', hint: 'Sold in bulk to business accounts only.' },
+  { value: 'both', title: 'Retail & wholesale', hint: 'Both, from the same stock.' },
+];
 
 const PRESET_COLORS = [
   { name: 'Black', hex: '#000000' },
@@ -65,6 +82,7 @@ export default function ProductForm({
   existingProduct,
   existingImageUrl,
   existingImages = [],
+  existingTerms,
 }: {
   categories: Pick<Category, 'id' | 'name'>[];
   userId: string;
@@ -85,7 +103,9 @@ export default function ProductForm({
     | 'stock_quantity'
     | 'sku'
     | 'specifications'
-  >;
+  > & { selling_mode?: Product['selling_mode'] };
+  /** Saved wholesale price levels and variations (edit only). */
+  existingTerms?: ProductTerms;
   existingImageUrl?: string | null;
   existingImages?: { id?: string; image_url: string; is_primary?: boolean | null; display_order?: number | null }[];
 }) {
@@ -113,6 +133,33 @@ export default function ProductForm({
     const raw = existingProduct?.specifications?.sizes;
     return Array.isArray(raw) ? raw : [];
   });
+  const [sellingMode, setSellingMode] = useState<SellingMode>(() =>
+    existingProduct ? sellingModeOf(existingProduct) : 'retail'
+  );
+  const sellsRetail = sellingMode !== 'wholesale';
+  const sellsWholesale = sellingMode !== 'retail';
+
+  const savedDrafts = useMemo(
+    () => (existingTerms ? termsToDrafts(existingTerms) : { tiers: [], variants: [] }),
+    [existingTerms]
+  );
+  const [tiers, setTiers] = useState<TierDraft[]>(savedDrafts.tiers);
+  const [trackVariants, setTrackVariants] = useState(savedDrafts.variants.length > 0);
+  const [variantEdits, setVariantEdits] = useState<VariantDraft[]>(savedDrafts.variants);
+  const [openVariantLevels, setOpenVariantLevels] = useState<string | null>(null);
+
+  // One row per colour x size combination, keeping what was already typed.
+  const variantDrafts = useMemo(
+    () => (trackVariants ? buildVariantDrafts(colors, sizes, variantEdits) : []),
+    [trackVariants, colors, sizes, variantEdits]
+  );
+  const variantStockTotal = variantDrafts.reduce(
+    (sum, v) => sum + Math.max(0, Math.floor(Number(v.stock_quantity) || 0)),
+    0
+  );
+  const patchVariant = (name: string, patch: Partial<VariantDraft>) =>
+    setVariantEdits(variantDrafts.map((v) => (draftName(v) === name ? { ...v, ...patch } : v)));
+
   const [customColor, setCustomColor] = useState('');
   const [customSize, setCustomSize] = useState('');
 
@@ -226,6 +273,24 @@ export default function ProductForm({
     setSaving(true);
     setError(null);
 
+    const problem =
+      trackVariants && variantDrafts.length === 0
+        ? 'Add at least one colour or size to track stock per variation, or switch that option off.'
+        : validateTerms({
+            sellingMode,
+            b2cPrice: values.b2c_price,
+            b2bPrice: values.b2b_price,
+            moq: values.moq,
+            tiers,
+            variants: variantDrafts,
+          });
+    if (problem) {
+      setError(problem);
+      setSaving(false);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     try {
       const supabase = createClient();
       const supplierIdForWrite = await getOrCreateSupplierId(supabase, userId, businessNameFallback);
@@ -242,13 +307,16 @@ export default function ProductForm({
         name: values.name,
         description: values.description || null,
         category_id: values.category_id || null,
-        b2c_price: Number(values.b2c_price),
-        b2b_price: values.b2b_price ? Number(values.b2b_price) : null,
+        selling_mode: sellingMode,
+        // A price that does not apply to the chosen selling option is cleared.
+        b2c_price: sellsRetail ? Number(values.b2c_price) : null,
+        b2b_price: sellsWholesale && values.b2b_price ? Number(values.b2b_price) : null,
         // Blank or below 1 means "no minimum".
-        b2c_moq: Math.max(1, Math.floor(Number(values.b2c_moq) || 1)),
-        moq: Math.max(1, Math.floor(Number(values.moq) || 1)),
+        b2c_moq: sellsRetail ? Math.max(1, Math.floor(Number(values.b2c_moq) || 1)) : 1,
+        moq: sellsWholesale ? Math.max(1, Math.floor(Number(values.moq) || 1)) : 1,
         shipping_cost: values.shipping_cost ? Number(values.shipping_cost) : 0,
-        stock_quantity: Number(values.stock_quantity),
+        // With variations the product's stock is their total.
+        stock_quantity: trackVariants ? variantStockTotal : Number(values.stock_quantity),
         sku: values.sku || null,
         specifications,
       };
@@ -289,6 +357,14 @@ export default function ProductForm({
           .single();
         if (insertError || !created) throw new Error(insertError?.message ?? 'Failed to create product');
         productId = created.id;
+      }
+
+      if (productId) {
+        await saveProductTerms(supabase, productId, {
+          sellingMode,
+          tiers: sellsWholesale ? tiers : [],
+          variants: variantDrafts,
+        });
       }
 
       if (productId && images.length > 0) {
@@ -349,7 +425,7 @@ export default function ProductForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="max-w-xl space-y-4">
+    <form onSubmit={handleSubmit} className="max-w-3xl space-y-4">
       {error && (
         <div className="rounded-md bg-error-light/40 px-3 py-2 text-md font-medium text-error-dark">{error}</div>
       )}
@@ -373,59 +449,124 @@ export default function ProductForm({
         ))}
       </Select>
 
-      <div className="grid grid-cols-2 gap-4">
-        <Input
-          id="pf-b2c-price"
-          label="B2C price"
-          required
-          type="number"
-          step="0.01"
-          value={values.b2c_price}
-          onChange={set('b2c_price')}
-        />
-        <Input
-          id="pf-b2b-price"
-          label="B2B price"
-          type="number"
-          step="0.01"
-          value={values.b2b_price}
-          onChange={set('b2b_price')}
-        />
-      </div>
+      {/* Selling option */}
+      <fieldset className="space-y-2">
+        <legend className="text-md font-bold text-content-primary">How is this product sold?</legend>
+        <div className="grid gap-2 sm:grid-cols-3">
+          {SELLING_OPTIONS.map((option) => {
+            const active = sellingMode === option.value;
+            return (
+              <label
+                key={option.value}
+                className={cn(
+                  'flex cursor-pointer flex-col gap-0.5 rounded-xl border p-3 transition-colors',
+                  active ? 'border-2 border-secondary bg-surface-tint' : 'border-edge bg-surface hover:border-content-tertiary'
+                )}
+              >
+                <span className="flex items-center gap-2 text-md font-bold text-content-primary">
+                  <input
+                    type="radio"
+                    name="pf-selling-mode"
+                    value={option.value}
+                    checked={active}
+                    onChange={() => setSellingMode(option.value)}
+                    className="accent-secondary"
+                  />
+                  {option.title}
+                </span>
+                <span className="text-xs text-content-tertiary">{option.hint}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {sellsRetail && (
+        <div className="grid grid-cols-2 gap-4">
+          <Input
+            id="pf-b2c-price"
+            label="Retail price"
+            required
+            type="number"
+            min={0}
+            step="0.01"
+            value={values.b2c_price}
+            onChange={set('b2c_price')}
+          />
+          <Input
+            id="pf-minimum-order-qty-b2c"
+            label="Retail minimum order"
+            type="number"
+            min={1}
+            step={1}
+            placeholder="1"
+            value={values.b2c_moq}
+            onChange={set('b2c_moq')}
+          />
+        </div>
+      )}
+
+      {sellsWholesale && (
+        <div className="space-y-3 rounded-xl border border-edge bg-surface-tint/50 p-4">
+          <div className="grid grid-cols-2 gap-4">
+            <Input
+              id="pf-b2b-price"
+              label="Wholesale price"
+              required
+              type="number"
+              min={0}
+              step="0.01"
+              value={values.b2b_price}
+              onChange={set('b2b_price')}
+            />
+            <Input
+              id="pf-minimum-order-qty-b2b"
+              label="Wholesale minimum order"
+              type="number"
+              min={1}
+              step={1}
+              placeholder="1"
+              value={values.moq}
+              onChange={set('moq')}
+            />
+          </div>
+          <p className="text-xs text-content-tertiary">
+            Business accounts pay the wholesale price from the wholesale minimum. The minimum is
+            counted across all variations of the product together.
+          </p>
+
+          <TierEditor
+            idPrefix="pf-tier"
+            title="Wholesale price levels (optional)"
+            hint="A lower price from a higher quantity. The level reached applies to the whole quantity."
+            tiers={tiers}
+            onChange={setTiers}
+          />
+        </div>
+      )}
 
       <div className="grid grid-cols-2 gap-4">
-        <Input
-          id="pf-stock-quantity"
-          label="Stock quantity"
-          required
-          type="number"
-          value={values.stock_quantity}
-          onChange={set('stock_quantity')}
-        />
+        {trackVariants ? (
+          <Input
+            id="pf-stock-quantity"
+            label="Stock quantity (total of variations)"
+            type="number"
+            value={String(variantStockTotal)}
+            readOnly
+            disabled
+          />
+        ) : (
+          <Input
+            id="pf-stock-quantity"
+            label="Stock quantity"
+            required
+            type="number"
+            min={0}
+            value={values.stock_quantity}
+            onChange={set('stock_quantity')}
+          />
+        )}
         <Input id="pf-sku" label="SKU" value={values.sku} onChange={set('sku')} />
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <Input
-          id="pf-minimum-order-qty-b2c"
-          label="Minimum order qty — B2C (retail)"
-          type="number"
-          min={1}
-          step={1}
-          placeholder="1"
-          value={values.b2c_moq}
-          onChange={set('b2c_moq')}
-        />
-        <Input
-          id="pf-minimum-order-qty-b2b"
-          label="Minimum order qty — B2B (wholesale)"
-          type="number"
-          min={1}
-          step={1}
-          placeholder="1"
-          value={values.moq}
-          onChange={set('moq')}
-        />
       </div>
 
       <div className="grid grid-cols-2 gap-4">
@@ -631,6 +772,136 @@ export default function ProductForm({
         </div>
       </div>
 
+      {/* Variations with their own SKU, stock and prices */}
+      <div className="space-y-3 rounded-xl border border-edge bg-surface p-4">
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <input
+            type="checkbox"
+            checked={trackVariants}
+            onChange={(e) => setTrackVariants(e.target.checked)}
+            className="mt-1 accent-secondary"
+          />
+          <span>
+            <span className="block text-md font-bold text-content-primary">
+              Track stock and SKU per variation
+            </span>
+            <span className="block text-xs text-content-tertiary">
+              One row for every colour and size combination above. Prices left empty use the
+              product&rsquo;s prices.
+            </span>
+          </span>
+        </label>
+
+        {trackVariants && variantDrafts.length === 0 && (
+          <p className="rounded-md bg-warning/10 px-3 py-2 text-sm font-semibold text-warning">
+            Choose at least one colour or size above to create variations.
+          </p>
+        )}
+
+        {trackVariants && variantDrafts.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] border-separate border-spacing-y-1.5 text-sm">
+              <thead>
+                <tr className="text-left text-xs font-bold uppercase tracking-[0.4px] text-content-tertiary">
+                  <th className="pr-2">Variation</th>
+                  <th className="pr-2">SKU</th>
+                  <th className="pr-2">Stock</th>
+                  {sellsRetail && <th className="pr-2">Retail price</th>}
+                  {sellsWholesale && <th className="pr-2">Wholesale price</th>}
+                  {sellsWholesale && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {variantDrafts.map((variant) => {
+                  const name = draftName(variant);
+                  const cell =
+                    'w-full rounded-lg border border-edge bg-surface px-2 py-1.5 text-sm text-content-primary focus:border-secondary focus:outline-none';
+                  const levelsOpen = openVariantLevels === name;
+                  return (
+                    <tr key={name} className="align-top">
+                      <td className="pr-2 pt-1.5 font-bold text-content-primary notranslate" translate="no">
+                        {name}
+                      </td>
+                      <td className="pr-2">
+                        <input
+                          aria-label={`SKU for ${name}`}
+                          className={cell}
+                          value={variant.sku}
+                          onChange={(e) => patchVariant(name, { sku: e.target.value })}
+                        />
+                      </td>
+                      <td className="w-24 pr-2">
+                        <input
+                          aria-label={`Stock for ${name}`}
+                          className={cell}
+                          type="number"
+                          min={0}
+                          step={1}
+                          value={variant.stock_quantity}
+                          onChange={(e) => patchVariant(name, { stock_quantity: e.target.value })}
+                        />
+                      </td>
+                      {sellsRetail && (
+                        <td className="w-28 pr-2">
+                          <input
+                            aria-label={`Retail price for ${name}`}
+                            className={cell}
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            placeholder={values.b2c_price || '—'}
+                            value={variant.b2c_price}
+                            onChange={(e) => patchVariant(name, { b2c_price: e.target.value })}
+                          />
+                        </td>
+                      )}
+                      {sellsWholesale && (
+                        <td className="w-28 pr-2">
+                          <input
+                            aria-label={`Wholesale price for ${name}`}
+                            className={cell}
+                            type="number"
+                            min={0}
+                            step="0.01"
+                            placeholder={values.b2b_price || '—'}
+                            value={variant.b2b_price}
+                            onChange={(e) => patchVariant(name, { b2b_price: e.target.value })}
+                          />
+                        </td>
+                      )}
+                      {sellsWholesale && (
+                        <td className="min-w-[150px]">
+                          <button
+                            type="button"
+                            onClick={() => setOpenVariantLevels(levelsOpen ? null : name)}
+                            className="rounded-lg border border-edge bg-surface px-2 py-1.5 text-xs font-bold text-content-primary hover:bg-surface-tint"
+                          >
+                            {variant.tiers.length > 0
+                              ? `Own price levels (${variant.tiers.length})`
+                              : 'Own price levels'}
+                          </button>
+                          {levelsOpen && (
+                            <div className="mt-2">
+                              <TierEditor
+                                idPrefix={`pf-vtier-${name}`}
+                                title={`Price levels for ${name}`}
+                                hint="Leave empty to use the product's price levels."
+                                tiers={variant.tiers}
+                                onChange={(next) => patchVariant(name, { tiers: next })}
+                              />
+                            </div>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
       <div className="flex flex-col gap-3 rounded-2xl border border-edge bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -790,5 +1061,79 @@ export default function ProductForm({
         </Modal>
       )}
     </form>
+  );
+}
+
+/** Rows of "from quantity -> unit price". */
+function TierEditor({
+  idPrefix,
+  title,
+  hint,
+  tiers,
+  onChange,
+}: {
+  idPrefix: string;
+  title: string;
+  hint: string;
+  tiers: TierDraft[];
+  onChange: (next: TierDraft[]) => void;
+}) {
+  const cell =
+    'w-full rounded-lg border border-edge bg-surface px-2 py-1.5 text-sm text-content-primary focus:border-secondary focus:outline-none';
+  const patch = (index: number, change: Partial<TierDraft>) =>
+    onChange(tiers.map((tier, i) => (i === index ? { ...tier, ...change } : tier)));
+
+  return (
+    <div className="space-y-2">
+      <div>
+        <p className="text-sm font-bold text-content-primary">{title}</p>
+        <p className="text-xs text-content-tertiary">{hint}</p>
+      </div>
+
+      {tiers.map((tier, index) => (
+        <div key={index} className="flex items-center gap-2">
+          <span className="text-xs font-semibold text-content-tertiary">From</span>
+          <input
+            id={`${idPrefix}-qty-${index}`}
+            aria-label="From quantity"
+            className={cell}
+            type="number"
+            min={1}
+            step={1}
+            placeholder="Quantity"
+            value={tier.min_quantity}
+            onChange={(e) => patch(index, { min_quantity: e.target.value })}
+          />
+          <span className="text-xs font-semibold text-content-tertiary">units:</span>
+          <input
+            id={`${idPrefix}-price-${index}`}
+            aria-label="Unit price"
+            className={cell}
+            type="number"
+            min={0}
+            step="0.01"
+            placeholder="Unit price"
+            value={tier.unit_price}
+            onChange={(e) => patch(index, { unit_price: e.target.value })}
+          />
+          <button
+            type="button"
+            onClick={() => onChange(tiers.filter((_, i) => i !== index))}
+            aria-label="Remove price level"
+            className="shrink-0 rounded-lg p-1.5 text-error hover:bg-error/10"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      ))}
+
+      <button
+        type="button"
+        onClick={() => onChange([...tiers, { min_quantity: '', unit_price: '' }])}
+        className="inline-flex items-center gap-1 rounded-xl border border-edge bg-surface px-3 py-1.5 text-sm font-bold text-content-primary hover:bg-surface-tint"
+      >
+        <Plus size={14} /> Add price level
+      </button>
+    </div>
   );
 }

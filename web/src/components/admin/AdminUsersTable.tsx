@@ -22,7 +22,15 @@ import type { Profile, Role } from '@/types/database';
 
 export type AdminUserRow = Pick<
   Profile,
-  'id' | 'full_name' | 'email' | 'role' | 'company_name' | 'phone' | 'created_at'
+  | 'id'
+  | 'full_name'
+  | 'email'
+  | 'role'
+  | 'company_name'
+  | 'tax_id'
+  | 'phone'
+  | 'created_at'
+  | 'business_status'
 >;
 
 export type RoleCounts = Record<Role | 'all', number>;
@@ -53,7 +61,8 @@ export function AdminUsersTable({
 
   const [users, setUsers] = useState(initialUsers);
   const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<Role | 'all'>('all');
+  const [roleFilter, setRoleFilter] = useState<Role | 'all' | 'pending_business'>('all');
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [selected, setSelected] = useState<AdminUserRow | null>(null);
   const [pendingAdminRole, setPendingAdminRole] = useState<AdminUserRow | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -65,7 +74,9 @@ export function AdminUsersTable({
     const q = search.trim().toLowerCase();
 
     return users.filter((u) => {
-      if (roleFilter !== 'all' && u.role !== roleFilter) return false;
+      if (roleFilter === 'pending_business') {
+        if (u.business_status !== 'pending') return false;
+      } else if (roleFilter !== 'all' && u.role !== roleFilter) return false;
       if (!q) return true;
 
       return (
@@ -83,7 +94,50 @@ export function AdminUsersTable({
       label: ROLE_META[role].label,
       count: counts[role],
     })),
+    {
+      key: 'pending_business',
+      label: 'Business requests',
+      count: users.filter((u) => u.business_status === 'pending').length,
+    },
   ];
+
+  /**
+   * Approve or decline a business account request through the admin-only
+   * `admin_review_business_account` function (migration 20261223). Approval
+   * is what gives the account wholesale prices.
+   */
+  const reviewBusiness = async (user: AdminUserRow, approve: boolean) => {
+    setReviewingId(user.id);
+
+    const supabase = createClient() as unknown as SupabaseClient;
+    const { error } = await supabase.rpc('admin_review_business_account', {
+      p_user_id: user.id,
+      p_approve: approve,
+    });
+
+    setReviewingId(null);
+
+    if (error) {
+      toast({ title: 'Could not save the decision', message: error.message, kind: 'error' });
+      return;
+    }
+
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === user.id
+          ? { ...u, role: approve ? 'b2b' : 'customer', business_status: approve ? 'approved' : 'rejected' }
+          : u
+      )
+    );
+    toast({
+      title: approve ? 'Business account approved' : 'Request declined',
+      message: approve
+        ? `${user.full_name ?? user.email} now sees wholesale prices.`
+        : `${user.full_name ?? user.email} stays a personal account.`,
+      kind: 'success',
+    });
+    router.refresh();
+  };
 
   /** Mobile confirms before granting admin; everything else applies immediately. */
   const requestRoleChange = (user: AdminUserRow, next: Role) => {
@@ -125,7 +179,19 @@ export function AdminUsersTable({
       return;
     }
 
-    setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, role: next } : u)));
+    // Making an account B2B here approves it; moving it away ends the approval.
+    setUsers((prev) =>
+      prev.map((u) =>
+        u.id === user.id
+          ? {
+              ...u,
+              role: next,
+              business_status:
+                next === 'b2b' ? 'approved' : u.business_status === 'approved' ? null : u.business_status,
+            }
+          : u
+      )
+    );
     setSelected(null);
     setPendingAdminRole(null);
     toast({
@@ -266,7 +332,12 @@ export function AdminUsersTable({
       header: 'Company',
       sortValue: (u) => (u.company_name ?? '').toLowerCase(),
       render: (u) => (
-        <span className="text-content-tertiary">{u.company_name ?? '—'}</span>
+        <div className="min-w-0">
+          <p className="truncate text-content-tertiary">{u.company_name ?? '—'}</p>
+          {u.business_status === 'pending' && u.tax_id && (
+            <p className="truncate text-xs text-content-tertiary">Tax / VAT: {u.tax_id}</p>
+          )}
+        </div>
       ),
     },
     {
@@ -278,7 +349,13 @@ export function AdminUsersTable({
       key: 'role',
       header: 'Role',
       sortValue: (u) => u.role,
-      render: (u) => <Badge tone={ROLE_META[u.role].tone}>{ROLE_META[u.role].label}</Badge>,
+      render: (u) => (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={ROLE_META[u.role].tone}>{ROLE_META[u.role].label}</Badge>
+          {u.business_status === 'pending' && <Badge tone="info">Business: pending</Badge>}
+          {u.business_status === 'rejected' && <Badge tone="error">Business: declined</Badge>}
+        </div>
+      ),
     },
     {
       key: 'created_at',
@@ -296,6 +373,32 @@ export function AdminUsersTable({
       align: 'right',
       render: (u) => (
         <div className="flex justify-end gap-1.5">
+          {u.business_status === 'pending' && (
+            <>
+              <Button
+                size="sm"
+                loading={reviewingId === u.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void reviewBusiness(u, true);
+                }}
+              >
+                Approve
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-error text-error"
+                disabled={reviewingId === u.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void reviewBusiness(u, false);
+                }}
+              >
+                Decline
+              </Button>
+            </>
+          )}
           <Button size="sm" variant="outline" onClick={() => setSelected(u)}>
             Change role
           </Button>
@@ -339,7 +442,7 @@ export function AdminUsersTable({
         <Tabs
           tabs={tabs}
           active={roleFilter}
-          onChange={(key) => setRoleFilter(key as Role | 'all')}
+          onChange={(key) => setRoleFilter(key as Role | 'all' | 'pending_business')}
         />
       </div>
 

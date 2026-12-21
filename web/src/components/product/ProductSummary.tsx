@@ -16,9 +16,8 @@ export function ProductSummary({
   categoryName,
   originCountry,
   stockQuantity,
-  b2cPrice,
-  b2bPrice,
-  isB2B,
+  price,
+  isWholesalePrice,
   averageRating,
   reviewCount,
 }: {
@@ -27,19 +26,17 @@ export function ProductSummary({
   categoryName: string | null;
   originCountry: string | null;
   stockQuantity: number;
-  b2cPrice: number;
-  b2bPrice: number | null;
-  isB2B: boolean;
+  /** The price for this viewer; null when they cannot buy the product. */
+  price: number | null;
+  isWholesalePrice: boolean;
   averageRating: number;
   reviewCount: number;
 }) {
   const { t } = useLanguage();
   const { formatPrice } = useCurrency();
 
-  // Mobile: `profile?.role === 'b2b' && product.b2b_price ? b2b_price : b2c_price`
-  const hasB2BPrice = isB2B && b2bPrice != null && b2bPrice > 0;
-  const price = hasB2BPrice ? (b2bPrice as number) : b2cPrice;
-  // Wholesale buyers see the wholesale price only — the retail price is not shown to them.
+  // One price per viewer: wholesale for business accounts, retail for everyone else.
+  const hasB2BPrice = isWholesalePrice;
 
   const outOfStock = stockQuantity <= 0;
   const isLowStock = stockQuantity > 0 && stockQuantity < 10;
@@ -82,7 +79,11 @@ export function ProductSummary({
       )}
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <p className="text-7xl font-extrabold text-secondary">{formatPrice(price)}</p>
+        {price != null ? (
+          <p className="text-7xl font-extrabold text-secondary">{formatPrice(price)}</p>
+        ) : (
+          <p className="text-2xl font-extrabold text-content-secondary">Wholesale only</p>
+        )}
 
         {hasB2BPrice && (
           <span className="inline-flex items-center gap-1 rounded bg-surface-tint px-2 py-1 text-xs font-extrabold text-secondary">

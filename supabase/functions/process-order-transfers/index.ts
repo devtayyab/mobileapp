@@ -14,6 +14,32 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100
 }
 
+const ZERO_DECIMAL = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV',
+  'XAF', 'XOF', 'XPF',
+])
+const THREE_DECIMAL = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND'])
+
+/**
+ * An amount in major units -> the integer Stripe expects for that currency.
+ * Not every currency has cents: yen and won have none (x1), dinars have three
+ * decimals (x1000). Multiplying everything by 100 moved 100x too much money
+ * for the first group.
+ */
+function toMinorUnits(amount: number, currency: string): number {
+  const code = currency.toUpperCase()
+  if (ZERO_DECIMAL.has(code)) return Math.round(amount)
+  if (THREE_DECIMAL.has(code)) return Math.round(amount * 100) * 10
+  return Math.round(amount * 100)
+}
+
+function fromMinorUnits(minor: number, currency: string): number {
+  const code = currency.toUpperCase()
+  if (ZERO_DECIMAL.has(code)) return minor
+  if (THREE_DECIMAL.has(code)) return round2(minor / 1000)
+  return round2(minor / 100)
+}
+
 /**
  * Executes instant Stripe Connect transfers for a paid order (Separate Charges
  * and Transfers) and records every split in `public.payment_splits`:
@@ -45,11 +71,17 @@ Deno.serve(async (req: Request) => {
       Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
     )
 
+    // The Stripe webhook calls this with the service key when the buyer closed
+    // the tab before the app could; it is then trusted like an admin.
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+    const isServiceCall =
+      serviceKey !== '' && req.headers.get('Authorization') === `Bearer ${serviceKey}`
+
     const {
       data: { user },
-    } = await supabase.auth.getUser()
+    } = isServiceCall ? { data: { user: null } } : await supabase.auth.getUser()
 
-    if (!user) {
+    if (!user && !isServiceCall) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 401,
@@ -80,14 +112,12 @@ Deno.serve(async (req: Request) => {
       })
     }
 
-    const { data: callerProfile } = await supabaseAdmin
-      .from('profiles')
-      .select('role')
-      .eq('id', user.id)
-      .maybeSingle()
+    const { data: callerProfile } = user
+      ? await supabaseAdmin.from('profiles').select('role').eq('id', user.id).maybeSingle()
+      : { data: null }
 
-    const isAdmin = callerProfile?.role === 'admin'
-    if (order.user_id !== user.id && !isAdmin) {
+    const isAdmin = isServiceCall || callerProfile?.role === 'admin'
+    if (order.user_id !== user?.id && !isAdmin) {
       return new Response(JSON.stringify({ error: 'Forbidden' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         status: 403,
@@ -269,8 +299,8 @@ Deno.serve(async (req: Request) => {
     // Track remaining chargeable cents so rounding can never exceed the Stripe charge
     const alreadyTransferredCents = splitsList
       .filter((s: any) => s.split_type === 'supplier_payout' && s.status === 'completed')
-      .reduce((acc: number, s: any) => acc + Math.round(Number(s.amount || 0) * 100), 0)
-    const platformRetainedCents = Math.round((totalPlatformCommission + vatAmount) * 100)
+      .reduce((acc: number, s: any) => acc + toMinorUnits(Number(s.amount || 0), orderCurrency), 0)
+    const platformRetainedCents = toMinorUnits(totalPlatformCommission + vatAmount, orderCurrency)
     let remainingBudgetCents = Math.max(
       0,
       paymentIntent.amount - platformRetainedCents - alreadyTransferredCents
@@ -320,7 +350,7 @@ Deno.serve(async (req: Request) => {
       }
 
       const payoutAmount = round2(agg.supplierNet + supplierShipping)
-      let payoutCents = Math.round(payoutAmount * 100)
+      let payoutCents = toMinorUnits(payoutAmount, orderCurrency)
       if (payoutCents > remainingBudgetCents && remainingBudgetCents > 0) {
         // Guard against 1-2 cent rounding drift vs charged total
         if (payoutCents - remainingBudgetCents <= 5) {
@@ -328,7 +358,7 @@ Deno.serve(async (req: Request) => {
         }
       }
 
-      const finalPayoutAmount = round2(payoutCents / 100)
+      const finalPayoutAmount = fromMinorUnits(payoutCents, orderCurrency)
 
       // Check & live-sync Stripe Connect readiness
       let stripeReady = false

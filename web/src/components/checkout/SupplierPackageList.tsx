@@ -56,7 +56,7 @@ export function SupplierPackageList({
 
           <ul className="flex flex-col gap-2">
             {pkg.items.map((row) => {
-              const variants = getVariantsForProduct(row.product_id);
+              const variants = row.variant_id ? [] : getVariantsForProduct(row.product_id);
 
               return (
                 <li
@@ -66,6 +66,7 @@ export function SupplierPackageList({
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate text-sm font-bold text-content-primary">
                       {row.products?.name ?? 'Product'}
+                      {row.product_variants?.name ? ` (${row.product_variants.name})` : ''}
                     </span>
                     <span className="shrink-0 text-sm font-bold text-secondary">
                       {formatPrice(unitPrice(row) * row.quantity)}

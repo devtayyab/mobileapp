@@ -7,6 +7,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
+import { displayPrice } from '@/lib/pricing';
 import {
   Search, Bell, Star, ArrowRight, Flame, Tag,
   TrendingUp, ShoppingBag, Zap, ChevronRight, MessageSquare
@@ -22,8 +23,10 @@ const { width } = Dimensions.get('window');
 type Product = {
   id: string;
   name: string;
-  b2c_price: number;
+  /** Empty on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
+  selling_mode?: string | null;
   currency: string;
   stock_quantity: number;
   is_featured: boolean;
@@ -149,7 +152,8 @@ export default function HomeScreen() {
     setLoading(false);
   };
 
-  const getPrice = (p: Product) => (profile?.role === 'b2b' && p.b2b_price ? p.b2b_price : p.b2c_price);
+  // A wholesale-only product has no retail price.
+  const getPrice = (p: Product) => displayPrice(p, profile?.role === 'b2b') ?? p.b2b_price ?? 0;
 
   const getProductImage = (p: Product) => {
     const pri = p.product_images?.find((i) => i.is_primary);
