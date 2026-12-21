@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { useAuth } from '@/contexts/AuthContext';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { supabase } from '@/lib/supabase';
+import { displayPrice } from '@/lib/pricing';
 import { X, Search as SearchIcon } from 'lucide-react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
@@ -12,8 +13,10 @@ type Product = {
   id: string;
   name: string;
   slug: string;
-  b2c_price: number;
+  /** Empty on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
+  selling_mode?: string | null;
   currency: string;
   stock_quantity: number;
   is_featured: boolean;
@@ -56,8 +59,8 @@ export default function SearchScreen() {
   };
 
   const getPrice = (product: Product) => {
-    if (profile?.role === 'b2b' && product.b2b_price) return product.b2b_price;
-    return product.b2c_price;
+    // A wholesale-only product has no retail price.
+    return displayPrice(product, profile?.role === 'b2b') ?? product.b2b_price ?? 0;
   };
 
   const getProductImage = (product: Product) => {

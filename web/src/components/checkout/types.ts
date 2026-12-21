@@ -3,7 +3,7 @@
 export type CheckoutProduct = {
   id: string;
   name: string;
-  b2c_price: number;
+  b2c_price: number | null;
   b2b_price: number | null;
   currency: string;
   supplier_id: string;
@@ -14,8 +14,10 @@ export type CheckoutProduct = {
 export type CheckoutCartRow = {
   id: string;
   product_id: string;
+  variant_id?: string | null;
   quantity: number;
   products: CheckoutProduct | null;
+  product_variants?: { id: string; name: string } | null;
 };
 
 /** One shipment package = everything from a single supplier. */

@@ -111,7 +111,7 @@ export function splitPatches(updates: { id: string; patch: BulkPatch }[]): {
     let hasRpc = false;
     let hasDirect = false;
 
-    if ('b2c_price' in patch) { rpcPart.b2c_price = patch.b2c_price; hasRpc = true; }
+    if ('b2c_price' in patch) { rpcPart.b2c_price = patch.b2c_price ?? undefined; hasRpc = true; }
     if ('b2b_price' in patch) { rpcPart.b2b_price = patch.b2b_price; hasRpc = true; }
     if ('stock_quantity' in patch) { rpcPart.stock_quantity = patch.stock_quantity; hasRpc = true; }
     if ('is_active' in patch) { rpcPart.is_active = patch.is_active; hasRpc = true; }

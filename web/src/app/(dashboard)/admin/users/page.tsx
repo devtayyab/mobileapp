@@ -16,7 +16,7 @@ export default async function AdminUsersPage() {
   const [profilesRes, allRes, customerRes, b2bRes, supplierRes, adminRes] = await Promise.all([
     supabase
       .from('profiles')
-      .select('id, full_name, email, role, company_name, phone, created_at')
+      .select('id, full_name, email, role, company_name, tax_id, phone, created_at, business_status')
       .order('created_at', { ascending: false })
       .limit(500),
     // Mobile derives tab counts from a full `select('role')`; exact head counts

@@ -19,6 +19,8 @@ import { useToast } from './ToastProvider';
 export type CartLine = {
   id: string;
   product_id: string;
+  /** The chosen variation, for products sold per variation. */
+  variant_id: string | null;
   quantity: number;
   price: number;
 };
@@ -32,7 +34,8 @@ type CartContextValue = {
     productId: string,
     price: number,
     quantity?: number,
-    variant?: CartItemVariant
+    variant?: CartItemVariant,
+    variantId?: string | null
   ) => Promise<boolean>;
   updateQuantity: (lineId: string, quantity: number) => Promise<boolean>;
   removeItem: (lineId: string) => Promise<boolean>;
@@ -63,7 +66,7 @@ export function CartProvider({
     const supabase = createClient();
     const { data } = await supabase
       .from('cart_items')
-      .select('id, product_id, quantity, price')
+      .select('id, product_id, variant_id, quantity, price')
       .eq('user_id', userId);
 
     setLines((data as CartLine[]) ?? []);
@@ -79,7 +82,8 @@ export function CartProvider({
     productId: string,
     price: number,
     quantity = 1,
-    variant?: CartItemVariant
+    variant?: CartItemVariant,
+    variantId: string | null = null
   ) => {
     if (!userId) {
       // Guests previously got no feedback at all — the click just did nothing.
@@ -92,7 +96,10 @@ export function CartProvider({
     }
 
     const supabase = createClient();
-    const existing = lines.find((l) => l.product_id === productId);
+    // One cart row per product AND variation.
+    const existing = lines.find(
+      (l) => l.product_id === productId && (l.variant_id ?? null) === variantId
+    );
 
     if (existing) {
       const nextQty = existing.quantity + quantity;
@@ -119,8 +126,14 @@ export function CartProvider({
     } else {
       const { data, error } = await supabase
         .from('cart_items')
-        .insert({ user_id: userId, product_id: productId, quantity, price })
-        .select('id, product_id, quantity, price')
+        .insert({
+          user_id: userId,
+          product_id: productId,
+          quantity,
+          price,
+          ...(variantId ? { variant_id: variantId } : {}),
+        })
+        .select('id, product_id, variant_id, quantity, price')
         .single();
 
       if (error || !data) {
@@ -136,7 +149,8 @@ export function CartProvider({
     }
 
     // Persist variant information (color, size) for cart display and checkout
-    if (variant && (variant.color || variant.size)) {
+    // (A real variation is stored on the cart row itself.)
+    if (!variantId && variant && (variant.color || variant.size)) {
       addCartVariant(productId, quantity, variant);
     }
 
@@ -186,7 +200,7 @@ export function CartProvider({
       return false;
     }
 
-    if (line) {
+    if (line && !line.variant_id) {
       removeVariantsForProduct(line.product_id);
     }
     setLines((prev) => prev.filter((l) => l.id !== lineId));

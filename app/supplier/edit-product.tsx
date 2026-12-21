@@ -11,6 +11,12 @@ import * as ImagePicker from 'expo-image-picker';
 import { decode } from 'base64-arraybuffer';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
+import { sellingModeOf, type SellingMode } from '@/lib/pricing';
+import {
+  buildVariantDrafts, draftName, saveProductTerms, validateTerms, loadProductTerms, termsToDrafts,
+  type TierDraft, type VariantDraft,
+} from '@/lib/product-terms';
+import { SellingModePicker, TierEditor, VariantEditor } from '@/components/ProductTermsEditor';
 
 const PRESET_COLORS = [
   { name: 'Black', hex: '#000000' },
@@ -65,6 +71,28 @@ export default function EditProductScreen() {
   const [sizes, setSizes] = useState<string[]>([]);
   const [customColor, setCustomColor] = useState('');
   const [customSize, setCustomSize] = useState('');
+
+  // How the product is sold: selling option, wholesale price levels, variations
+  const [sellingMode, setSellingMode] = useState<SellingMode>('retail');
+  const [tiers, setTiers] = useState<TierDraft[]>([]);
+  const [trackVariants, setTrackVariants] = useState(false);
+  const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>([]);
+  const sellsRetail = sellingMode !== 'wholesale';
+  const sellsWholesale = sellingMode !== 'retail';
+  const hasOptions = colors.length > 0 || sizes.length > 0;
+  const variantsOn = trackVariants && hasOptions;
+  // One row per colour x size combination, keeping what was already typed.
+  const variantRows = useMemo(
+    () => (variantsOn ? buildVariantDrafts(colors, sizes, variantDrafts) : []),
+    [variantsOn, colors, sizes, variantDrafts]
+  );
+  const variantStockTotal = variantRows.reduce((sum, v) => sum + (parseInt(v.stock_quantity) || 0), 0);
+  const updateVariantRows = (rows: VariantDraft[]) =>
+    setVariantDrafts((prev) => [
+      ...rows,
+      // Kept in case the colour or size is added back before saving.
+      ...prev.filter((p) => !rows.some((r) => draftName(r) === draftName(p))),
+    ]);
   const [existingSpecs, setExistingSpecs] = useState<any>({});
 
   const toggleColor = (name: string) => {
@@ -167,7 +195,7 @@ export default function EditProductScreen() {
         .from('products')
         .select(`
           id, name, description, category_id, b2c_price, b2b_price,
-          moq, b2c_moq, stock_quantity, sku, currency, is_active, shipping_cost, specifications,
+          moq, b2c_moq, stock_quantity, sku, currency, is_active, shipping_cost, specifications, selling_mode,
           product_images (image_url, is_primary, display_order)
         `)
         .eq('id', id)
@@ -217,6 +245,12 @@ export default function EditProductScreen() {
         image_url: imageUrl,
         shipping_cost: p.shipping_cost?.toString() || '0',
       });
+
+      setSellingMode(sellingModeOf(p));
+      const drafts = termsToDrafts(await loadProductTerms(supabase, String(id)));
+      setTiers(drafts.tiers);
+      setVariantDrafts(drafts.variants);
+      setTrackVariants(drafts.variants.length > 0);
     }
 
     setInitializing(false);
@@ -228,21 +262,27 @@ export default function EditProductScreen() {
     if (!formData.name.trim()) newErrors.name = 'Product name is required';
     if (!formData.category_id) newErrors.category_id = 'Please select a category';
 
-    if (!formData.b2c_price.trim()) {
-      newErrors.b2c_price = 'Retail price is required';
-    } else if (isNaN(parseFloat(formData.b2c_price)) || parseFloat(formData.b2c_price) <= 0) {
-      newErrors.b2c_price = 'Enter a valid price greater than 0';
+    if (sellsRetail) {
+      if (!formData.b2c_price.trim()) {
+        newErrors.b2c_price = 'Retail price is required';
+      } else if (isNaN(parseFloat(formData.b2c_price)) || parseFloat(formData.b2c_price) <= 0) {
+        newErrors.b2c_price = 'Enter a valid price greater than 0';
+      }
     }
 
-    if (formData.b2b_price && (isNaN(parseFloat(formData.b2b_price)) || parseFloat(formData.b2b_price) <= 0)) {
-      newErrors.b2b_price = 'Enter a valid wholesale price';
+    if (sellsWholesale) {
+      if (!formData.b2b_price.trim()) {
+        newErrors.b2b_price = 'Wholesale price is required';
+      } else if (isNaN(parseFloat(formData.b2b_price)) || parseFloat(formData.b2b_price) <= 0) {
+        newErrors.b2b_price = 'Enter a valid wholesale price';
+      } else if (sellsRetail && parseFloat(formData.b2b_price) >= parseFloat(formData.b2c_price)) {
+        newErrors.b2b_price = 'Wholesale price must be less than retail price';
+      }
     }
 
-    if (formData.b2b_price && parseFloat(formData.b2b_price) >= parseFloat(formData.b2c_price)) {
-      newErrors.b2b_price = 'Wholesale price must be less than retail price';
-    }
-
-    if (!formData.stock_quantity.trim()) {
+    if (variantsOn) {
+      // Stock is the total of the variations.
+    } else if (!formData.stock_quantity.trim()) {
       newErrors.stock_quantity = 'Stock quantity is required';
     } else if (isNaN(parseInt(formData.stock_quantity)) || parseInt(formData.stock_quantity) < 0) {
       newErrors.stock_quantity = 'Enter a valid stock quantity';
@@ -270,6 +310,19 @@ export default function EditProductScreen() {
       return;
     }
 
+    const termsProblem = validateTerms({
+      sellingMode,
+      b2cPrice: formData.b2c_price,
+      b2bPrice: formData.b2b_price,
+      moq: formData.moq,
+      tiers: sellsWholesale ? tiers : [],
+      variants: variantRows,
+    });
+    if (termsProblem) {
+      Alert.alert('Validation Error', termsProblem);
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -285,11 +338,12 @@ export default function EditProductScreen() {
           name: formData.name.trim(),
           description: formData.description.trim() || null,
           category_id: formData.category_id,
-          b2c_price: parseFloat(formData.b2c_price),
-          b2b_price: formData.b2b_price ? parseFloat(formData.b2b_price) : null,
+          selling_mode: sellingMode,
+          b2c_price: sellsRetail ? parseFloat(formData.b2c_price) : null,
+          b2b_price: sellsWholesale ? parseFloat(formData.b2b_price) : null,
           moq: formData.moq ? parseInt(formData.moq) : 1,
           b2c_moq: formData.b2c_moq ? parseInt(formData.b2c_moq) : 1,
-          stock_quantity: parseInt(formData.stock_quantity),
+          stock_quantity: variantsOn ? variantStockTotal : parseInt(formData.stock_quantity),
           sku: formData.sku.trim() || null,
           shipping_cost: formData.shipping_cost ? parseFloat(formData.shipping_cost) : 0,
           specifications,
@@ -297,6 +351,13 @@ export default function EditProductScreen() {
         .eq('id', id);
 
       if (productError) throw productError;
+
+      // Price levels and variations (none when the switch is off).
+      await saveProductTerms(supabase, String(id), {
+        sellingMode,
+        tiers: sellsWholesale ? tiers : [],
+        variants: variantRows,
+      });
 
       if (images.length > 0) {
         await supabase.from('product_images').delete().eq('product_id', id);
@@ -524,58 +585,77 @@ export default function EditProductScreen() {
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Pricing</Text>
-            <View style={styles.row}>
-              <View style={[styles.fieldGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={styles.label}>Retail Price (USD) <Text style={styles.required}>*</Text></Text>
-                <TextInput
-                  style={[styles.input, errors.b2c_price && styles.inputError]}
-                  placeholder="0.00"
-                  placeholderTextColor="#94A3B8"
-                  value={formData.b2c_price}
-                  onChangeText={(t) => updateField('b2c_price', t)}
-                  keyboardType="decimal-pad"
-                />
-                {errors.b2c_price && <FieldError text={errors.b2c_price} />}
-              </View>
-              <View style={[styles.fieldGroup, { flex: 1, marginLeft: 8 }]}>
-                <Text style={styles.label}>Wholesale Price</Text>
-                <TextInput
-                  style={[styles.input, errors.b2b_price && styles.inputError]}
-                  placeholder="0.00"
-                  placeholderTextColor="#94A3B8"
-                  value={formData.b2b_price}
-                  onChangeText={(t) => updateField('b2b_price', t)}
-                  keyboardType="decimal-pad"
-                />
-                {errors.b2b_price && <FieldError text={errors.b2b_price} />}
-              </View>
-            </View>
             <View style={styles.fieldGroup}>
-              <Text style={styles.label}>Minimum Order Qty — B2C (Retail)</Text>
-              <Text style={styles.labelSub}>Minimum units a retail customer must order</Text>
-              <TextInput
-                style={[styles.input, errors.b2c_moq && styles.inputError]}
-                placeholder="1"
-                placeholderTextColor="#94A3B8"
-                value={formData.b2c_moq}
-                onChangeText={(t) => updateField('b2c_moq', t)}
-                keyboardType="number-pad"
-              />
-              {errors.b2c_moq && <FieldError text={errors.b2c_moq} />}
+              <Text style={styles.label}>Selling Option <Text style={styles.required}>*</Text></Text>
+              <SellingModePicker value={sellingMode} onChange={setSellingMode} />
             </View>
-            <View style={[styles.fieldGroup, { marginTop: 14 }]}>
-              <Text style={styles.label}>Minimum Order Qty — B2B (Wholesale)</Text>
-              <Text style={styles.labelSub}>Minimum units a wholesale customer must order</Text>
-              <TextInput
-                style={[styles.input, errors.moq && styles.inputError]}
-                placeholder="1"
-                placeholderTextColor="#94A3B8"
-                value={formData.moq}
-                onChangeText={(t) => updateField('moq', t)}
-                keyboardType="number-pad"
-              />
-              {errors.moq && <FieldError text={errors.moq} />}
-            </View>
+
+            {sellsRetail && (
+              <View style={styles.row}>
+                <View style={[styles.fieldGroup, { flex: 1, marginRight: 8 }]}>
+                  <Text style={styles.label}>Retail Price (USD) <Text style={styles.required}>*</Text></Text>
+                  <TextInput
+                    style={[styles.input, errors.b2c_price && styles.inputError]}
+                    placeholder="0.00"
+                    placeholderTextColor="#94A3B8"
+                    value={formData.b2c_price}
+                    onChangeText={(t) => updateField('b2c_price', t)}
+                    keyboardType="decimal-pad"
+                  />
+                  {errors.b2c_price && <FieldError text={errors.b2c_price} />}
+                </View>
+                <View style={[styles.fieldGroup, { flex: 1, marginLeft: 8 }]}>
+                  <Text style={styles.label}>Retail Minimum Qty</Text>
+                  <TextInput
+                    style={[styles.input, errors.b2c_moq && styles.inputError]}
+                    placeholder="1"
+                    placeholderTextColor="#94A3B8"
+                    value={formData.b2c_moq}
+                    onChangeText={(t) => updateField('b2c_moq', t)}
+                    keyboardType="number-pad"
+                  />
+                  {errors.b2c_moq && <FieldError text={errors.b2c_moq} />}
+                </View>
+              </View>
+            )}
+
+            {sellsWholesale && (
+              <>
+                <View style={styles.row}>
+                  <View style={[styles.fieldGroup, { flex: 1, marginRight: 8 }]}>
+                    <Text style={styles.label}>Wholesale Price (USD) <Text style={styles.required}>*</Text></Text>
+                    <TextInput
+                      style={[styles.input, errors.b2b_price && styles.inputError]}
+                      placeholder="0.00"
+                      placeholderTextColor="#94A3B8"
+                      value={formData.b2b_price}
+                      onChangeText={(t) => updateField('b2b_price', t)}
+                      keyboardType="decimal-pad"
+                    />
+                    {errors.b2b_price && <FieldError text={errors.b2b_price} />}
+                  </View>
+                  <View style={[styles.fieldGroup, { flex: 1, marginLeft: 8 }]}>
+                    <Text style={styles.label}>Wholesale Minimum Qty</Text>
+                    <TextInput
+                      style={[styles.input, errors.moq && styles.inputError]}
+                      placeholder="1"
+                      placeholderTextColor="#94A3B8"
+                      value={formData.moq}
+                      onChangeText={(t) => updateField('moq', t)}
+                      keyboardType="number-pad"
+                    />
+                    {errors.moq && <FieldError text={errors.moq} />}
+                  </View>
+                </View>
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.label}>Wholesale Price Levels</Text>
+                  <Text style={styles.labelSub}>
+                    Lower prices for larger orders. The price of the level reached applies to the whole quantity.
+                  </Text>
+                  <TierEditor tiers={tiers} onChange={setTiers} />
+                </View>
+              </>
+            )}
 
             <View style={[styles.fieldGroup, { marginTop: 14 }]}>
               <Text style={styles.label}>Shipping Cost (USD)</Text>
@@ -596,14 +676,17 @@ export default function EditProductScreen() {
             <Text style={styles.sectionTitle}>Inventory</Text>
             <View style={styles.row}>
               <View style={[styles.fieldGroup, { flex: 1, marginRight: 8 }]}>
-                <Text style={styles.label}>Stock Qty <Text style={styles.required}>*</Text></Text>
+                <Text style={styles.label}>
+                  {variantsOn ? 'Stock Qty (total of variations)' : <>Stock Qty <Text style={styles.required}>*</Text></>}
+                </Text>
                 <TextInput
-                  style={[styles.input, errors.stock_quantity && styles.inputError]}
+                  style={[styles.input, errors.stock_quantity && styles.inputError, variantsOn && { opacity: 0.6 }]}
                   placeholder="0"
                   placeholderTextColor="#94A3B8"
-                  value={formData.stock_quantity}
+                  value={variantsOn ? String(variantStockTotal) : formData.stock_quantity}
                   onChangeText={(t) => updateField('stock_quantity', t)}
                   keyboardType="number-pad"
+                  editable={!variantsOn}
                 />
                 {errors.stock_quantity && <FieldError text={errors.stock_quantity} />}
               </View>
@@ -765,6 +848,19 @@ export default function EditProductScreen() {
                 </View>
               )}
             </View>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Variations: Stock, SKU & Prices</Text>
+            <VariantEditor
+              enabled={trackVariants}
+              onToggle={setTrackVariants}
+              canEnable={hasOptions}
+              variants={variantRows}
+              onChange={updateVariantRows}
+              showRetail={sellsRetail}
+              showWholesale={sellsWholesale}
+            />
           </View>
 
           <View style={styles.section}>

@@ -27,12 +27,14 @@ import { useToast } from '@/providers/ToastProvider';
 import { Button, EmptyState, QuantityStepper, SkeletonRows } from '@/components/ui';
 import { getVariantsForProduct, getProductUrlWithVariant } from '@/lib/cart-variants';
 import { SmartImage } from '@/components/ui/SmartImage';
+import { purchaseTerms, type PriceTier, type PricedVariant } from '@shared/lib/pricing';
 
 type CartProduct = {
   id: string;
   name: string;
-  b2c_price: number;
+  b2c_price: number | null;
   b2b_price: number | null;
+  selling_mode: string | null;
   currency: string;
   stock_quantity: number;
   moq: number | null;
@@ -43,16 +45,19 @@ type CartProduct = {
 type CartRow = {
   id: string;
   product_id: string;
+  variant_id: string | null;
   quantity: number;
   products: CartProduct | null;
+  product_variants: PricedVariant | null;
 };
 
 const CART_SELECT = `
-  id, product_id, quantity,
+  id, product_id, variant_id, quantity,
   products (
-    id, name, b2c_price, b2b_price, currency, stock_quantity, moq, b2c_moq,
+    id, name, b2c_price, b2b_price, selling_mode, currency, stock_quantity, moq, b2c_moq,
     product_images (image_url, is_primary, display_order)
-  )
+  ),
+  product_variants (id, name, sku, stock_quantity, b2c_price, b2b_price, is_active)
 `;
 
 export default function CartView({
@@ -76,6 +81,7 @@ export default function CartView({
 
   const [rows, setRows] = useState<CartRow[]>([]);
   const [loading, setLoading] = useState(Boolean(userId));
+  const [tiers, setTiers] = useState<PriceTier[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -96,7 +102,21 @@ export default function CartView({
       toast({ title: t.error ?? 'Error', message: error.message, kind: 'error' });
     }
 
-    setRows((data as unknown as CartRow[]) ?? []);
+    const loaded = (data as unknown as CartRow[]) ?? [];
+    const productIds = [...new Set(loaded.map((row) => row.product_id))];
+
+    // Wholesale price levels of everything in the cart.
+    if (productIds.length > 0) {
+      const { data: tierRows } = await supabase
+        .from('product_price_tiers')
+        .select('product_id, variant_id, min_quantity, unit_price')
+        .in('product_id', productIds);
+      setTiers((tierRows as (PriceTier & { product_id: string })[] | null) ?? []);
+    } else {
+      setTiers([]);
+    }
+
+    setRows(loaded);
     setLoading(false);
   }, [userId, t.error, toast]);
 
@@ -104,16 +124,56 @@ export default function CartView({
     void load();
   }, [load]);
 
-  /** Mobile: b2b role falls back to b2c_price when b2b_price is null. */
-  const priceOf = useCallback(
+  /** Quantity of each product across all its variation rows. */
+  const totalByProduct = useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const row of rows) totals.set(row.product_id, (totals.get(row.product_id) ?? 0) + row.quantity);
+    return totals;
+  }, [rows]);
+
+  /**
+   * Price and minimum for a row, by the same rules the server uses at
+   * checkout: counted on the product's total quantity in the cart.
+   */
+  const termsOf = useCallback(
     (row: CartRow) => {
-      const p = row.products;
-      if (!p) return 0;
-      if (isB2B && p.b2b_price) return p.b2b_price;
-      return p.b2c_price;
+      if (!row.products) return null;
+      const productTiers = (tiers as (PriceTier & { product_id?: string })[]).filter(
+        (tier) => tier.product_id === row.product_id
+      );
+      return purchaseTerms(
+        row.products,
+        productTiers,
+        isB2B,
+        totalByProduct.get(row.product_id) ?? row.quantity,
+        row.product_variants
+      );
     },
-    [isB2B]
+    [isB2B, tiers, totalByProduct]
   );
+
+  const priceOf = useCallback((row: CartRow) => termsOf(row)?.unitPrice ?? 0, [termsOf]);
+
+  /** What is wrong with a row, if anything; checkout refuses the same things. */
+  const problemOf = useCallback(
+    (row: CartRow): string | null => {
+      const terms = termsOf(row);
+      if (!terms) return 'This product is no longer available';
+      if (row.variant_id && (!row.product_variants || row.product_variants.is_active === false)) {
+        return 'This option is no longer available';
+      }
+      if (!terms.purchasable) return terms.reason;
+      const total = totalByProduct.get(row.product_id) ?? row.quantity;
+      if (total < terms.minQuantity) {
+        return `Minimum order: ${terms.minQuantity} units${row.variant_id ? ' in total' : ''}`;
+      }
+      return null;
+    },
+    [termsOf, totalByProduct]
+  );
+
+  const stockOf = (row: CartRow) =>
+    row.variant_id ? (row.product_variants?.stock_quantity ?? 0) : (row.products?.stock_quantity ?? 0);
 
   const imageOf = (row: CartRow) => {
     const images = row.products?.product_images ?? [];
@@ -126,17 +186,14 @@ export default function CartView({
     [rows, priceOf]
   );
 
-  /** Wholesale buyers must meet the wholesale minimum, everyone else the retail one. */
-  const minOf = useCallback(
-    (row: CartRow) => Math.max(1, (isB2B ? row.products?.moq : row.products?.b2c_moq) ?? 1),
-    [isB2B]
-  );
+  const hasProblems = rows.some((row) => problemOf(row) != null);
 
   const handleQuantity = async (row: CartRow, next: number) => {
-    // Never below 1, and never stepped down past the minimum order.
-    if (next < 1 || (next < row.quantity && next < minOf(row))) return;
+    // The minimum is on the product's total, so a single row may go down to 1;
+    // a total below the minimum is flagged on the row instead.
+    if (next < 1) return;
 
-    const maxStock = row.products?.stock_quantity ?? 0;
+    const maxStock = stockOf(row);
     if (next > maxStock) {
       toast({
         title: t.outOfStock ?? 'Stock limit',
@@ -226,9 +283,13 @@ export default function CartView({
             {rows.map((row, index) => {
               const unitPrice = priceOf(row);
               const image = imageOf(row);
-              const stock = row.products?.stock_quantity ?? 0;
+              const stock = stockOf(row);
+              const problem = problemOf(row);
+              const wholesale = termsOf(row)?.isWholesale ?? false;
 
-              const variants = getVariantsForProduct(row.product_id);
+              // Real variations are named on the row; typed-in colour / size
+              // labels only apply to products without them.
+              const variants = row.variant_id ? [] : getVariantsForProduct(row.product_id);
               const primaryVariant = variants[0];
               const productUrl = getProductUrlWithVariant(row.product_id, primaryVariant);
 
@@ -262,6 +323,15 @@ export default function CartView({
                     >
                       {row.products?.name ?? 'Product'}
                     </Link>
+
+                    {row.product_variants && (
+                      <span
+                        className="inline-flex w-fit items-center rounded-lg border border-edge bg-surface-page px-2 py-0.5 text-xs font-bold text-primary notranslate"
+                        translate="no"
+                      >
+                        {row.product_variants.name}
+                      </span>
+                    )}
 
                     {/* Selected Colour & Size badges */}
                     {variants.length > 0 && (
@@ -298,7 +368,18 @@ export default function CartView({
                       </div>
                     )}
 
-                    <span className="text-2xl font-extrabold text-secondary">{formatPrice(unitPrice)}</span>
+                    <span className="text-2xl font-extrabold text-secondary">
+                      {formatPrice(unitPrice)}
+                      {wholesale && isB2B && (
+                        <span className="ml-2 align-middle text-xs font-bold text-content-tertiary">
+                          {t.wholesalePrice ?? 'Wholesale Price'}
+                        </span>
+                      )}
+                    </span>
+
+                    {problem && (
+                      <p className="text-sm font-semibold text-warning">{problem}</p>
+                    )}
 
                     <p className="text-sm text-content-tertiary">
                       {t.subtotal ?? 'Subtotal'}:{' '}
@@ -310,8 +391,8 @@ export default function CartView({
                     <div className="mt-1 flex flex-wrap items-center gap-3">
                       <QuantityStepper
                         value={row.quantity}
-                        min={Math.min(minOf(row), Math.max(stock, 1))}
-                        max={stock}
+                        min={1}
+                        max={Math.max(stock, 1)}
                         onChange={(next) => void handleQuantity(row, next)}
                       />
                       <span className="text-xs font-bold text-content-tertiary">
@@ -357,7 +438,19 @@ export default function CartView({
             {t.shipping ?? 'Shipping'} &amp; {t.vat ?? 'VAT'} calculated at checkout.
           </p>
 
-          <Button fullWidth size="lg" className="mt-1.5" onClick={() => router.push('/checkout')}>
+          {hasProblems && (
+            <p className="text-sm font-semibold text-warning">
+              Some items need attention before you can check out.
+            </p>
+          )}
+
+          <Button
+            fullWidth
+            size="lg"
+            className="mt-1.5"
+            disabled={hasProblems}
+            onClick={() => router.push('/checkout')}
+          >
             {t.proceedToCheckout ?? 'Proceed to Checkout'}
             <ArrowRight size={17} />
           </Button>

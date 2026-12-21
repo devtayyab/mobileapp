@@ -11,7 +11,8 @@ import type { Palette } from '@/constants/Colors';
 type Product = {
   id: string;
   name: string;
-  b2c_price: number;
+  /** Empty on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
   currency: string;
   stock_quantity: number;
@@ -126,10 +127,10 @@ export default function SupplierProducts() {
               {item.name}
             </Text>
             <Text style={styles.productPrice}>
-              {item.currency} {item.b2c_price.toFixed(2)}
-              {item.b2b_price && (
+              {item.b2c_price != null ? `${item.currency} ${Number(item.b2c_price).toFixed(2)}` : 'Wholesale only'}
+              {item.b2b_price != null && (
                 <Text style={styles.productPriceSecondary}>
-                  {' '}/ {item.currency} {item.b2b_price.toFixed(2)} (B2B)
+                  {' '}/ {item.currency} {Number(item.b2b_price).toFixed(2)} (B2B)
                 </Text>
               )}
             </Text>

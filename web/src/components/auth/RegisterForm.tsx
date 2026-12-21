@@ -473,7 +473,7 @@ export function RegisterForm({ initialRole = 'customer' }: { initialRole?: UserR
                   )}
                 </div>
                 <p className="text-xs text-content-tertiary">
-                  You can switch or verify your business details later inside dashboard settings.
+                  Business accounts are reviewed by our team: wholesale prices appear once your account is approved.
                 </p>
               </fieldset>
 

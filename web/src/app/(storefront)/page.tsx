@@ -11,12 +11,13 @@ export const dynamic = 'force-dynamic';
 type RawProduct = {
   id: string;
   name: string;
-  b2c_price: number;
+  b2c_price: number | null;
   b2b_price: number | null;
   stock_quantity: number;
   is_featured: boolean;
   product_images: { image_url: string; is_primary: boolean }[] | null;
   categories: { name: string } | null;
+  product_variants?: { is_active: boolean | null }[] | null;
 };
 
 function toCardData(rows: RawProduct[] | null): ProductCardData[] {
@@ -31,6 +32,7 @@ function toCardData(rows: RawProduct[] | null): ProductCardData[] {
       is_featured: p.is_featured,
       categoryName: p.categories?.name ?? null,
       imageUrl: primary?.image_url ?? p.product_images?.[0]?.image_url ?? null,
+      hasVariants: (p.product_variants ?? []).some((v) => v.is_active !== false),
     };
   });
 }
@@ -40,7 +42,7 @@ export default async function HomePage() {
   const { profile } = await getAdminProfile();
 
   const PRODUCT_SELECT =
-    'id, name, b2c_price, b2b_price, stock_quantity, is_featured, product_images (image_url, is_primary), categories (name)';
+    'id, name, b2c_price, b2b_price, stock_quantity, is_featured, product_images (image_url, is_primary), categories (name), product_variants (is_active)';
 
   const [featuredRes, newRes, categoriesRes] = await Promise.all([
     supabase

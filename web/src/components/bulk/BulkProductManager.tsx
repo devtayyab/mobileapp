@@ -213,13 +213,16 @@ export function BulkProductManager({
     );
 
   const bulkPrice = (mode: PriceMode, value: number) => {
-    const updates = selectedProducts().map((p) => {
-      const next =
-        mode === 'set'
-          ? value
-          : Math.round(p.b2c_price * (1 + value / 100) * 100) / 100;
-      return { id: p.id, patch: { b2c_price: Math.max(0, next) } };
-    });
+    // Wholesale-only products have no retail price to change.
+    const updates = selectedProducts()
+      .filter((p) => p.b2c_price != null)
+      .map((p) => {
+        const next =
+          mode === 'set'
+            ? value
+            : Math.round((p.b2c_price ?? 0) * (1 + value / 100) * 100) / 100;
+        return { id: p.id, patch: { b2c_price: Math.max(0, next) } };
+      });
 
     return applyPatches(
       updates,
@@ -315,8 +318,10 @@ export function BulkProductManager({
       key: 'b2c_price',
       header: 'Retail',
       align: 'right',
-      sortValue: (p) => p.b2c_price,
-      render: (p) => <span className="font-bold">{p.b2c_price.toFixed(2)}</span>,
+      sortValue: (p) => p.b2c_price ?? 0,
+      render: (p) => (
+        <span className="font-bold">{p.b2c_price != null ? p.b2c_price.toFixed(2) : '—'}</span>
+      ),
     },
     {
       key: 'b2b_price',

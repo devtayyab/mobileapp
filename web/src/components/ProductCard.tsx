@@ -11,9 +11,12 @@ import { SmartImage } from '@/components/ui/SmartImage';
 export type ProductCardData = {
   id: string;
   name: string;
-  b2c_price: number;
+  /** null on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
   stock_quantity: number;
+  /** Sold per variation: the buyer has to choose one on the product page. */
+  hasVariants?: boolean;
   is_featured?: boolean;
   categoryName?: string | null;
   imageUrl?: string | null;
@@ -46,7 +49,12 @@ export function ProductCard({
   const { formatPrice } = useCurrency();
   const { addItem } = useCart();
 
-  const price = isB2B && product.b2b_price ? product.b2b_price : product.b2c_price;
+  // Wholesale-only products are only ever listed to business accounts (and to
+  // their own supplier), so falling back to the wholesale price is safe.
+  const price =
+    (isB2B && product.b2b_price ? product.b2b_price : product.b2c_price) ?? product.b2b_price ?? 0;
+  // Only business accounts may put a wholesale-only product in the cart.
+  const purchasable = product.b2c_price != null || isB2B;
   const outOfStock = product.stock_quantity <= 0;
   // The minimum that applies to this buyer, shown as a badge when above 1.
   const minOrder = Math.max(1, (isB2B ? product.moq : product.b2cMoq) ?? 1);
@@ -127,7 +135,7 @@ export function ProductCard({
           {/* One price only: wholesale for B2B buyers, retail for everyone else. */}
           <p className="text-lg font-extrabold text-secondary">{formatPrice(price)}</p>
 
-          {canAddToCart && !outOfStock && (
+          {canAddToCart && !outOfStock && purchasable && !product.hasVariants && (
             <motion.button
               whileTap={{ scale: 0.9 }}
               onClick={() => void addItem(product.id, price, minOrder)}

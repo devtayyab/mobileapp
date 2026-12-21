@@ -10,10 +10,28 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, stripe-signature',
 }
 
+const ZERO_DECIMAL = new Set([
+  'BIF', 'CLP', 'DJF', 'GNF', 'JPY', 'KMF', 'KRW', 'MGA', 'PYG', 'RWF', 'UGX', 'VND', 'VUV',
+  'XAF', 'XOF', 'XPF',
+])
+const THREE_DECIMAL = new Set(['BHD', 'JOD', 'KWD', 'OMR', 'TND'])
+
+/** An amount in major units -> the integer Stripe expects for that currency. */
+function toMinorUnits(amount: number, currency: string): number {
+  const code = currency.toUpperCase()
+  if (ZERO_DECIMAL.has(code)) return Math.round(amount)
+  if (THREE_DECIMAL.has(code)) return Math.round(amount * 100) * 10
+  return Math.round(amount * 100)
+}
+
 /**
- * Stripe Webhook handler for Connect account lifecycle events (`account.updated`).
- * Keeps `suppliers.stripe_onboarding_complete` automatically synced in real time
- * whenever Stripe activates or restricts a supplier's Express account.
+ * Stripe Webhook handler.
+ *
+ *  - `account.updated`: keeps `suppliers.stripe_onboarding_complete` synced
+ *    whenever Stripe activates or restricts a supplier's Express account.
+ *  - `payment_intent.succeeded`: creates the order for a paid checkout session
+ *    when the buyer's browser never got to ask for it (closed tab, lost
+ *    connection). Does the same checks as `complete-checkout`.
  */
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
@@ -65,6 +83,72 @@ Deno.serve(async (req: Request) => {
           .from('suppliers')
           .update({ stripe_onboarding_complete: isComplete })
           .eq('stripe_account_id', account.id)
+      }
+    }
+
+    if (event.type === 'payment_intent.succeeded' && event.data?.object?.id) {
+      // Never act on the event body alone (the signature check above is
+      // skipped when no webhook secret is set): ask Stripe for the real thing.
+      const paymentIntent = await stripe.paymentIntents.retrieve(event.data.object.id)
+      const sessionId = paymentIntent.metadata?.checkoutSessionId
+
+      if (sessionId && paymentIntent.status === 'succeeded') {
+        const { data: session } = await supabaseAdmin
+          .from('checkout_sessions')
+          .select('id, status, total, currency, payment_intent_id')
+          .eq('id', sessionId)
+          .maybeSingle()
+
+        const matches =
+          session &&
+          session.status !== 'completed' &&
+          session.payment_intent_id === paymentIntent.id &&
+          paymentIntent.amount_received === toMinorUnits(Number(session.total), session.currency) &&
+          String(paymentIntent.currency).toUpperCase() === String(session.currency).toUpperCase()
+
+        if (matches) {
+          const { data: result, error: finalizeError } = await supabaseAdmin.rpc(
+            'checkout_finalize',
+            { p_session_id: session.id, p_payment_intent_id: paymentIntent.id }
+          )
+
+          if (finalizeError) throw new Error(finalizeError.message)
+
+          if (result?.ok && !result.already_completed) {
+            const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+            try {
+              const res = await fetch(
+                `${Deno.env.get('SUPABASE_URL')}/functions/v1/process-order-transfers`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${serviceKey}`,
+                    apikey: serviceKey,
+                  },
+                  body: JSON.stringify({
+                    order_id: result.order_id,
+                    payment_intent_id: paymentIntent.id,
+                  }),
+                }
+              )
+              if (!res.ok) console.error('process-order-transfers failed:', await res.text())
+            } catch (err) {
+              console.error('process-order-transfers could not be reached:', err)
+            }
+          } else if (result?.code === 'OUT_OF_STOCK') {
+            // Paid, but the goods are gone: refund, create no order.
+            await stripe.refunds.create(
+              { payment_intent: paymentIntent.id },
+              { idempotencyKey: `refund-${session.id}` }
+            )
+            await supabaseAdmin
+              .from('checkout_sessions')
+              .update({ status: 'refunded' })
+              .eq('id', session.id)
+              .eq('status', 'failed')
+          }
+        }
       }
     }
 

@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { requireRole } from '@/lib/auth';
 import ProductForm from '@/components/ProductForm';
+import { loadProductTerms } from '@shared/lib/product-terms';
 
 /**
  * SECURITY: this query MUST be scoped to the caller's own supplier_id.
@@ -30,11 +31,11 @@ export default async function EditSupplierProductPage({
     notFound();
   }
 
-  const [{ data: product }, { data: categories }, { data: images }] = await Promise.all([
+  const [{ data: product }, { data: categories }, { data: images }, terms] = await Promise.all([
     supabase
       .from('products')
       .select(
-        'id, name, description, category_id, b2c_price, b2b_price, moq, b2c_moq, shipping_cost, stock_quantity, sku, specifications'
+        'id, name, description, category_id, b2c_price, b2b_price, moq, b2c_moq, shipping_cost, stock_quantity, sku, specifications, selling_mode'
       )
       .eq('id', id)
       .eq('supplier_id', supplier.id)
@@ -45,6 +46,7 @@ export default async function EditSupplierProductPage({
       .select('id, image_url, is_primary, display_order')
       .eq('product_id', id)
       .order('display_order', { ascending: true }),
+    loadProductTerms(supabase, id),
   ]);
 
   // Someone else's product (or a bad id) is indistinguishable from "not found".
@@ -64,6 +66,7 @@ export default async function EditSupplierProductPage({
         businessNameFallback={profile.full_name ?? profile.email}
         existingProduct={product}
         existingImages={images ?? []}
+        existingTerms={terms}
       />
     </div>
   );

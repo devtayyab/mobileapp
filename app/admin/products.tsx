@@ -13,7 +13,8 @@ import type { Palette } from '@/constants/Colors';
 type Product = {
   id: string;
   name: string;
-  b2c_price: number;
+  /** Empty on a wholesale-only product. */
+  b2c_price: number | null;
   b2b_price: number | null;
   stock_quantity: number;
   is_active: boolean;
@@ -173,7 +174,7 @@ export default function AdminProductsScreen() {
                   <Text style={styles.cardCategory}>{(item.categories as any)?.name || 'Uncategorized'}</Text>
                 </View>
                 <View style={styles.priceCol}>
-                  <Text style={styles.b2cPrice}>${item.b2c_price?.toFixed(2)}</Text>
+                  <Text style={styles.b2cPrice}>{item.b2c_price != null ? `$${Number(item.b2c_price).toFixed(2)}` : 'Wholesale only'}</Text>
                   {item.b2b_price && (
                     <Text style={styles.b2bPrice}>B2B ${item.b2b_price?.toFixed(2)}</Text>
                   )}
