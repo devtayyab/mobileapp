@@ -10,8 +10,12 @@ import { useCart } from '@/providers/CartProvider';
 import { useCurrency } from '@/providers/CurrencyProvider';
 import { useLanguage } from '@/providers/LanguageProvider';
 import { useToast } from '@/providers/ToastProvider';
+import { SmartImage } from '@/components/ui/SmartImage';
+import { VARIANT_IMAGE_EVENT } from '@/components/product/ProductGallery';
 import {
   findVariant,
+  optionLabelsOf,
+  variantImageFor,
   purchaseTerms,
   sellingModeOf,
   wholesaleLevels,
@@ -62,6 +66,9 @@ export function ProductPurchasePanel({
 
   const colors: string[] = Array.isArray(specifications?.colors) ? specifications.colors : [];
   const sizes: string[] = Array.isArray(specifications?.sizes) ? specifications.sizes : [];
+  // The supplier's own names for the two option groups ("Colour" / "Size" by default).
+  const labels = optionLabelsOf(specifications);
+  const customLabels = Boolean(specifications?.option_labels);
 
   const paramColor = searchParams.get('color');
   const paramSize = searchParams.get('size');
@@ -116,6 +123,16 @@ export function ProductPurchasePanel({
   const optionAvailable = (color: string, size: string) =>
     !hasVariants || (findVariant(variants, color, size)?.stock_quantity ?? 0) > 0;
 
+  // Picking a variation with its own picture shows that picture in the gallery.
+  const variantImage = hasVariants ? variantImageFor(variants, selectedColor, selectedSize) : null;
+  useEffect(() => {
+    if (variantImage && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(VARIANT_IMAGE_EVENT, { detail: variantImage }));
+    }
+  }, [variantImage]);
+
+  const showImages = hasVariants && colors.some((c) => variantImageFor(variants, c, selectedSize));
+
   /* ── Quantity already in the cart counts towards minimums and levels ── */
   const inCart = useMemo(
     () => lines.filter((l) => l.product_id === productId).reduce((sum, l) => sum + l.quantity, 0),
@@ -154,6 +171,23 @@ export function ProductPurchasePanel({
   const currentLevel = terms.isWholesale
     ? [...levels].reverse().find((level) => level.minQuantity <= inCart + quantity)
     : undefined;
+
+  // The minimum that applies to this buyer, told next to each variation.
+  const showsWholesale = isB2B && mode !== 'retail';
+  const minimumLine = showsWholesale
+    ? `Wholesale minimum: ${Math.max(1, Number(product.moq ?? 1))} units`
+    : hardMinimum > 1
+      ? `Minimum order: ${hardMinimum} units`
+      : null;
+
+  /** Stock and minimum of one option, shown on hover and under the buttons. */
+  const optionInfo = (color: string, size: string): string | null => {
+    if (!hasVariants) return null;
+    const found = findVariant(variants, color, size);
+    if (!found) return 'Not available';
+    const stockLine = found.stock_quantity > 0 ? `${found.stock_quantity} in stock` : 'Out of stock';
+    return minimumLine ? `${stockLine} · ${minimumLine}` : stockLine;
+  };
 
   const blocked = !terms.purchasable || missingVariant || outOfStock || remainingStock <= 0;
 
@@ -198,24 +232,58 @@ export function ProductPurchasePanel({
         <div className="space-y-2 border-b border-edge-light pb-3">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-content-primary">
-              {t.colour ?? t.color ?? 'Colour'}:
+              {customLabels ? labels.color : (t.colour ?? t.color ?? 'Colour')}:
             </span>
             <span className="text-sm font-semibold text-secondary notranslate" translate="no">
               {selectedColor}
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {colors.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => handleColorChange(c)}
-                className={optionButton(selectedColor === c, optionAvailable(c, selectedSize))}
-                translate="no"
-              >
-                {c}
-              </button>
-            ))}
+            {colors.map((c) => {
+              const info = optionInfo(c, selectedSize);
+              const image = showImages ? variantImageFor(variants, c, selectedSize) : null;
+              const active = selectedColor === c;
+              const available = optionAvailable(c, selectedSize);
+              return (
+                <span key={c} className="group relative">
+                  <button
+                    type="button"
+                    onClick={() => handleColorChange(c)}
+                    title={info ? `${c} — ${info}` : c}
+                    aria-pressed={active}
+                    className={
+                      showImages
+                        ? `flex w-[76px] flex-col items-center gap-1 rounded-xl p-1 text-xs font-bold transition-all notranslate ${
+                            active
+                              ? 'border-2 border-secondary bg-surface text-secondary shadow-sm ring-1 ring-secondary/20'
+                              : 'border border-edge bg-surface text-content-secondary hover:border-content-tertiary'
+                          } ${available ? '' : 'opacity-45'}`
+                        : optionButton(active, available)
+                    }
+                    translate="no"
+                  >
+                    {showImages && (
+                      <span className="relative block h-16 w-16 overflow-hidden rounded-lg bg-surface-tint">
+                        {image && (
+                          <SmartImage src={image} alt={c} sizes="64px" className="object-cover" />
+                        )}
+                      </span>
+                    )}
+                    <span className={showImages ? 'line-clamp-2 w-full break-words text-center leading-tight' : ''}>
+                      {c}
+                    </span>
+                  </button>
+                  {info && (
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1.5 hidden w-max max-w-[220px] -translate-x-1/2 rounded-lg bg-content-primary px-2.5 py-1.5 text-center text-xs font-semibold text-surface shadow-md group-hover:block group-focus-within:block"
+                    >
+                      {info}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
           </div>
         </div>
       )}
@@ -225,7 +293,7 @@ export function ProductPurchasePanel({
         <div className="space-y-2 border-b border-edge-light pb-3">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-content-primary">
-              {t.size ?? 'Size'}:
+              {customLabels ? labels.size : (t.size ?? 'Size')}:
             </span>
             <span className="text-sm font-semibold text-secondary notranslate" translate="no">
               {selectedSize}
@@ -237,6 +305,7 @@ export function ProductPurchasePanel({
                 key={s}
                 type="button"
                 onClick={() => handleSizeChange(s)}
+                title={optionInfo(selectedColor, s) ? `${s} — ${optionInfo(selectedColor, s)}` : s}
                 className={optionButton(
                   selectedSize === s,
                   optionAvailable(selectedColor, s),
@@ -257,6 +326,7 @@ export function ProductPurchasePanel({
             {variant.name}
           </span>
           {variant.sku ? ` · SKU: ${variant.sku}` : ''}
+          {` · ${optionInfo(selectedColor, selectedSize)}`}
         </p>
       )}
 
@@ -303,7 +373,7 @@ export function ProductPurchasePanel({
           </table>
           {hasVariants && (
             <p className="border-t border-edge-light px-3 py-1.5 text-xs text-content-tertiary">
-              Quantities of all colours and sizes of this product are counted together.
+              Quantities of all variations of this product are counted together.
             </p>
           )}
         </div>

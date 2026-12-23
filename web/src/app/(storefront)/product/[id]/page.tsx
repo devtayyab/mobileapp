@@ -106,6 +106,13 @@ export default async function ProductDetailPage({
     })
     .map((img) => ({ image_url: img.image_url }));
 
+  // Pictures of the variations join the gallery, so picking one can show it.
+  for (const variant of terms.variants) {
+    if (variant.image_url && !images.some((img) => img.image_url === variant.image_url)) {
+      images.push({ image_url: variant.image_url });
+    }
+  }
+
   const reviewRows = (reviewsRes.data as unknown as ReviewRow[] | null) ?? [];
   const reviews: ProductReviewItem[] = reviewRows.map((r) => ({
     id: r.id,

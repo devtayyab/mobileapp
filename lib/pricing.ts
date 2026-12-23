@@ -31,6 +31,8 @@ export type PricedVariant = {
   stock_quantity: number;
   b2c_price: number | null;
   b2b_price: number | null;
+  /** This variation's own picture, if the supplier gave it one. */
+  image_url?: string | null;
   is_active?: boolean | null;
 };
 
@@ -158,6 +160,44 @@ export function displayPrice(product: PricedProduct, isBusiness: boolean): numbe
   if (isBusiness && mode !== 'retail' && wholesale != null) return wholesale;
   if (mode !== 'wholesale' && retail != null) return retail;
   return null;
+}
+
+export type OptionLabels = { color: string; size: string };
+
+/**
+ * What the supplier calls the two option groups of a product. They default to
+ * "Colour" and "Size" but may be anything, e.g. "Pattern" and "Capacity".
+ * Stored in products.specifications.option_labels.
+ */
+export function optionLabelsOf(specifications: unknown): OptionLabels {
+  const raw = (specifications as { option_labels?: { color?: unknown; size?: unknown } } | null)
+    ?.option_labels;
+  const clean = (value: unknown, fallback: string) =>
+    typeof value === 'string' && value.trim() ? value.trim().slice(0, 30) : fallback;
+  return { color: clean(raw?.color, 'Colour'), size: clean(raw?.size, 'Size') };
+}
+
+/**
+ * The picture to show on the button of one value of the first option group:
+ * the variation with the chosen second option if it has one, otherwise any
+ * variation of that value that has a picture.
+ */
+export function variantImageFor<V extends PricedVariant>(
+  variants: V[],
+  color?: string | null,
+  size?: string | null
+): string | null {
+  const exact = findVariant(variants, color, size)?.image_url;
+  if (exact) return exact;
+  const wanted = (color ?? '').trim().toLowerCase();
+  if (!wanted) return null;
+  const sibling = variants.find(
+    (v) =>
+      v.is_active !== false &&
+      !!v.image_url &&
+      (v.options?.Colour ?? '').trim().toLowerCase() === wanted
+  );
+  return sibling?.image_url ?? null;
 }
 
 /** "Red / M" from the chosen colour and size; the name a variation is stored under. */

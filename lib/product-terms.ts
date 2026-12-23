@@ -22,6 +22,8 @@ export type VariantDraft = {
   stock_quantity: string;
   b2c_price: string;
   b2b_price: string;
+  /** Public URL of this variation's picture; '' = none. */
+  image_url: string;
   /** This variation's own wholesale price levels; empty = use the product's. */
   tiers: TierDraft[];
 };
@@ -65,6 +67,7 @@ export function buildVariantDrafts(
           stock_quantity: '0',
           b2c_price: '',
           b2b_price: '',
+          image_url: '',
           tiers: [],
         }
       );
@@ -120,7 +123,7 @@ export function validateTerms(input: {
   const names = new Set<string>();
   for (const variant of input.variants) {
     const name = draftName(variant);
-    if (!name) return 'Every variation needs a colour or a size.';
+    if (!name) return 'Every variation needs a name.';
     if (names.has(name.toLowerCase())) return `The variation "${name}" appears twice.`;
     names.add(name.toLowerCase());
 
@@ -171,6 +174,7 @@ export async function saveProductTerms(
     stock_quantity: Math.max(0, Math.floor(num(variant.stock_quantity) ?? 0)),
     b2c_price: retail ? num(variant.b2c_price) : null,
     b2b_price: wholesale ? num(variant.b2b_price) : null,
+    image_url: (variant.image_url ?? '').trim() || null,
     is_active: true,
     display_order: index,
   }));
@@ -239,7 +243,7 @@ export async function loadProductTerms(supabase: Client, productId: string): Pro
       .order('min_quantity', { ascending: true }),
     supabase
       .from('product_variants')
-      .select('id, name, options, sku, stock_quantity, b2c_price, b2b_price, is_active')
+      .select('id, name, options, sku, stock_quantity, b2c_price, b2b_price, image_url, is_active')
       .eq('product_id', productId)
       .eq('is_active', true)
       .order('display_order', { ascending: true }),
@@ -277,6 +281,7 @@ export function termsToDrafts(terms: ProductTerms): { tiers: TierDraft[]; varian
       stock_quantity: String(v.stock_quantity ?? 0),
       b2c_price: v.b2c_price == null ? '' : String(v.b2c_price),
       b2b_price: v.b2b_price == null ? '' : String(v.b2b_price),
+      image_url: v.image_url ?? '',
       tiers: terms.tiers.filter((t) => t.variant_id === v.id).map(toDraft),
     })),
   };

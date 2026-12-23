@@ -16,7 +16,8 @@ import {
   buildVariantDrafts, draftName, saveProductTerms, validateTerms, loadProductTerms, termsToDrafts,
   type TierDraft, type VariantDraft,
 } from '@/lib/product-terms';
-import { SellingModePicker, TierEditor, VariantEditor } from '@/components/ProductTermsEditor';
+import { OptionNameField, SellingModePicker, TierEditor, VariantEditor } from '@/components/ProductTermsEditor';
+import { optionLabelsOf } from '@/lib/pricing';
 
 const PRESET_COLORS = [
   { name: 'Black', hex: '#000000' },
@@ -69,6 +70,12 @@ export default function EditProductScreen() {
   // Colours and Sizes (Variants) state
   const [colors, setColors] = useState<string[]>([]);
   const [sizes, setSizes] = useState<string[]>([]);
+  // The supplier's own names for the two option groups, e.g. "Pattern" / "Capacity".
+  const [optionLabels, setOptionLabels] = useState(() => optionLabelsOf(null));
+  const firstLabel = optionLabels.color.trim() || 'Colour';
+  const secondLabel = optionLabels.size.trim() || 'Size';
+  const firstIsColour = /^colou?rs?$/i.test(firstLabel);
+  const secondIsSize = /^sizes?$/i.test(secondLabel);
   const [customColor, setCustomColor] = useState('');
   const [customSize, setCustomSize] = useState('');
 
@@ -231,6 +238,7 @@ export default function EditProductScreen() {
       setColors(loadedColors);
       setSizes(loadedSizes);
       setExistingSpecs(p.specifications || {});
+      setOptionLabels(optionLabelsOf(p.specifications));
 
       setFormData({
         name: p.name || '',
@@ -330,6 +338,7 @@ export default function EditProductScreen() {
         ...(existingSpecs && typeof existingSpecs === 'object' ? existingSpecs : {}),
         colors: colors.map((c) => c.trim()).filter(Boolean),
         sizes: sizes.map((s) => s.trim()).filter(Boolean),
+        option_labels: { color: firstLabel, size: secondLabel },
       };
 
       const { error: productError } = await supabase
@@ -407,6 +416,33 @@ export default function EditProductScreen() {
   };
 
   const selectedCategory = categories.find(c => c.id === formData.category_id);
+
+  /** One picture for a variation: choose, upload, hand back its public URL. */
+  const pickVariantImage = async (): Promise<string | null> => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        base64: true,
+      });
+      const asset = result.canceled ? null : result.assets?.[0];
+      if (!asset?.uri || !asset.base64) return null;
+
+      const fileExt = asset.uri.split('.').pop() || 'jpg';
+      const filePath = `${user?.id}/variant-${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+      const { error } = await supabase.storage
+        .from('product-images')
+        .upload(filePath, decode(asset.base64), {
+          contentType: `image/${fileExt === 'png' ? 'png' : 'jpeg'}`,
+          cacheControl: '31536000',
+        });
+      if (error) throw error;
+      return supabase.storage.from('product-images').getPublicUrl(filePath).data.publicUrl;
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'The picture could not be uploaded.');
+      return null;
+    }
+  };
 
   const pickImages = async () => {
     try {
@@ -705,15 +741,20 @@ export default function EditProductScreen() {
 
           {/* Product Variants (Colours & Sizes) */}
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Product Variants (Colours & Sizes)</Text>
-            <Text style={styles.labelSub}>Select or add options for shoppers to choose from</Text>
+            <Text style={styles.sectionTitle}>Product Variations</Text>
+            <Text style={styles.labelSub}>Name each option as you like (Colour, Pattern, Model…) and add your own values</Text>
 
             {/* Colours */}
             <View style={[styles.fieldGroup, { marginTop: 12 }]}>
-              <Text style={styles.label}>Available Colours</Text>
+              <OptionNameField
+                title="Option 1"
+                value={optionLabels.color}
+                onChange={(color) => setOptionLabels((prev) => ({ ...prev, color }))}
+                placeholder="Option name (e.g. Colour, Pattern, Model)"
+              />
 
               {/* Quick Presets */}
-              <View style={styles.presetsRow}>
+              <View style={[styles.presetsRow, !firstIsColour && { display: 'none' }]}>
                 {PRESET_COLORS.map((col) => {
                   const active = colors.includes(col.name);
                   return (
@@ -741,7 +782,7 @@ export default function EditProductScreen() {
               <View style={styles.customInputRow}>
                 <TextInput
                   style={[styles.input, { flex: 1, height: 44 }]}
-                  placeholder="Custom color (e.g. Lavender, Rose Gold)"
+                  placeholder={firstIsColour ? 'Your own colour (e.g. Lavender, Rose Gold)' : `Add a value for ${firstLabel}`}
                   placeholderTextColor="#94A3B8"
                   value={customColor}
                   onChangeText={setCustomColor}
@@ -776,10 +817,15 @@ export default function EditProductScreen() {
 
             {/* Sizes */}
             <View style={[styles.fieldGroup, { marginTop: 8 }]}>
-              <Text style={styles.label}>Available Sizes</Text>
+              <OptionNameField
+                title="Option 2 (optional)"
+                value={optionLabels.size}
+                onChange={(size) => setOptionLabels((prev) => ({ ...prev, size }))}
+                placeholder="Option name (e.g. Size, Capacity, Material)"
+              />
 
               {/* Standard Sizes Presets */}
-              <View style={styles.presetsRow}>
+              <View style={[styles.presetsRow, !secondIsSize && { display: 'none' }]}>
                 {PRESET_SIZES.map((sz) => {
                   const active = sizes.includes(sz);
                   return (
@@ -819,7 +865,7 @@ export default function EditProductScreen() {
               <View style={styles.customInputRow}>
                 <TextInput
                   style={[styles.input, { flex: 1, height: 44 }]}
-                  placeholder="Custom size (e.g. One Size, 32x30, 250ml)"
+                  placeholder={secondIsSize ? 'Your own size (e.g. One Size, 32x30, 250ml)' : `Add a value for ${secondLabel}`}
                   placeholderTextColor="#94A3B8"
                   value={customSize}
                   onChangeText={setCustomSize}
@@ -860,6 +906,7 @@ export default function EditProductScreen() {
               onChange={updateVariantRows}
               showRetail={sellsRetail}
               showWholesale={sellsWholesale}
+              onPickImage={pickVariantImage}
             />
           </View>
 

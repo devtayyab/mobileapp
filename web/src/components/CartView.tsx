@@ -57,7 +57,7 @@ const CART_SELECT = `
     id, name, b2c_price, b2b_price, selling_mode, currency, stock_quantity, moq, b2c_moq,
     product_images (image_url, is_primary, display_order)
   ),
-  product_variants (id, name, sku, stock_quantity, b2c_price, b2b_price, is_active)
+  product_variants (id, name, sku, stock_quantity, b2c_price, b2b_price, image_url, is_active)
 `;
 
 export default function CartView({
@@ -176,6 +176,8 @@ export default function CartView({
     row.variant_id ? (row.product_variants?.stock_quantity ?? 0) : (row.products?.stock_quantity ?? 0);
 
   const imageOf = (row: CartRow) => {
+    // The picture of the chosen variation, when it has one.
+    if (row.product_variants?.image_url) return row.product_variants.image_url;
     const images = row.products?.product_images ?? [];
     const primary = images.find((img) => img.is_primary);
     return primary?.image_url ?? images[0]?.image_url ?? null;
