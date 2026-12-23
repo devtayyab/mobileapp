@@ -9,7 +9,7 @@ import { Button, Input, Modal, Select, Textarea } from '@/components/ui';
 import { Plus, X, Palette, Ruler, Trash2, Upload } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { compressImage } from '@/lib/compress-image';
-import { sellingModeOf, type SellingMode } from '@shared/lib/pricing';
+import { optionLabelsOf, sellingModeOf, type SellingMode } from '@shared/lib/pricing';
 import {
   buildVariantDrafts,
   draftName,
@@ -160,6 +160,30 @@ export default function ProductForm({
   const patchVariant = (name: string, patch: Partial<VariantDraft>) =>
     setVariantEdits(variantDrafts.map((v) => (draftName(v) === name ? { ...v, ...patch } : v)));
 
+  // The supplier's own names for the two option groups, e.g. "Pattern" / "Capacity".
+  const [optionLabels, setOptionLabels] = useState(() =>
+    optionLabelsOf(existingProduct?.specifications)
+  );
+  const firstLabel = optionLabels.color.trim() || 'Colour';
+  const secondLabel = optionLabels.size.trim() || 'Size';
+  const firstIsColour = /^colou?rs?$/i.test(firstLabel);
+  const secondIsSize = /^sizes?$/i.test(secondLabel);
+
+  // Pictures chosen for variations but not uploaded yet, by variation name.
+  const [variantFiles, setVariantFiles] = useState<Record<string, { file: File; preview: string }>>({});
+  const pickVariantImage = (name: string, file: File | undefined) => {
+    if (!file) return;
+    setVariantFiles((prev) => ({ ...prev, [name]: { file, preview: URL.createObjectURL(file) } }));
+  };
+  const clearVariantImage = (name: string) => {
+    setVariantFiles((prev) => {
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+    patchVariant(name, { image_url: '' });
+  };
+
   const [customColor, setCustomColor] = useState('');
   const [customSize, setCustomSize] = useState('');
 
@@ -275,7 +299,7 @@ export default function ProductForm({
 
     const problem =
       trackVariants && variantDrafts.length === 0
-        ? 'Add at least one colour or size to track stock per variation, or switch that option off.'
+        ? 'Add at least one variation to track stock per variation, or switch that option off.'
         : validateTerms({
             sellingMode,
             b2cPrice: values.b2c_price,
@@ -301,6 +325,7 @@ export default function ProductForm({
           : {}),
         colors: colors.map((c) => c.trim()).filter(Boolean),
         sizes: sizes.map((s) => s.trim()).filter(Boolean),
+        option_labels: { color: firstLabel, size: secondLabel },
       };
 
       const payload = {
@@ -360,10 +385,32 @@ export default function ProductForm({
       }
 
       if (productId) {
+        // Upload the pictures chosen for variations, then save them with the rows.
+        const variantsToSave: VariantDraft[] = [];
+        for (let i = 0; i < variantDrafts.length; i++) {
+          const draft = variantDrafts[i];
+          const picked = variantFiles[draftName(draft)];
+          if (!picked) {
+            variantsToSave.push(draft);
+            continue;
+          }
+          const file = await compressImage(picked.file);
+          const ext = file.name.split('.').pop() || 'jpg';
+          const path = `${userId}/variant-${Date.now()}-${i}.${ext}`;
+          const { error: uploadError } = await supabase.storage
+            .from('product-images')
+            .upload(path, file, { contentType: file.type, cacheControl: '31536000' });
+          if (uploadError) {
+            throw new Error(`The picture for "${draftName(draft)}" could not be uploaded: ${uploadError.message}`);
+          }
+          const { data: pubData } = supabase.storage.from('product-images').getPublicUrl(path);
+          variantsToSave.push({ ...draft, image_url: pubData.publicUrl });
+        }
+
         await saveProductTerms(supabase, productId, {
           sellingMode,
           tiers: sellsWholesale ? tiers : [],
-          variants: variantDrafts,
+          variants: variantsToSave,
         });
       }
 
@@ -585,7 +632,8 @@ export default function ProductForm({
         <div>
           <h3 className="text-base font-bold text-content-primary">Product Variants & Options</h3>
           <p className="text-sm text-content-tertiary">
-            Add available colours and sizes so shoppers can select their preference.
+            Add the options shoppers choose from. Name each option as you like (Colour, Pattern,
+            Model, Capacity…) and type your own values. Every combination becomes a variation.
           </p>
         </div>
 
@@ -593,11 +641,20 @@ export default function ProductForm({
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-md font-bold text-content-primary">
             <Palette size={16} className="text-secondary" />
-            Available Colours
+            Option 1
           </label>
+          <input
+            type="text"
+            aria-label="Name of option 1"
+            placeholder="Option name (e.g. Colour, Pattern, Model)"
+            maxLength={30}
+            value={optionLabels.color}
+            onChange={(e) => setOptionLabels((prev) => ({ ...prev, color: e.target.value }))}
+            className="w-full max-w-xs rounded-xl border border-edge bg-surface px-3 py-1.5 text-md font-bold text-content-primary placeholder:font-normal placeholder:text-content-tertiary focus:border-secondary focus:outline-none"
+          />
 
-          {/* Quick presets */}
-          <div className="flex flex-wrap gap-1.5">
+          {/* Quick presets, only while this option is a colour */}
+          <div className={firstIsColour ? 'flex flex-wrap gap-1.5' : 'hidden'}>
             {PRESET_COLORS.map((col) => {
               const active = colors.includes(col.name);
               return (
@@ -627,7 +684,7 @@ export default function ProductForm({
           <div className="flex items-center gap-2">
             <input
               type="text"
-              placeholder="Custom color (e.g. Lavender, Rose Gold)"
+              placeholder={firstIsColour ? 'Your own colour (e.g. Lavender, Rose Gold)' : `Add a value for ${firstLabel}`}
               value={customColor}
               onChange={(e) => setCustomColor(e.target.value)}
               onKeyDown={(e) => {
@@ -643,7 +700,7 @@ export default function ProductForm({
               onClick={() => handleAddCustomColor()}
               className="inline-flex items-center gap-1 rounded-xl bg-surface border border-edge px-3 py-1.5 text-sm font-bold text-content-primary hover:bg-surface-tint"
             >
-              <Plus size={14} /> Add Color
+              <Plus size={14} /> Add
             </button>
           </div>
 
@@ -677,11 +734,20 @@ export default function ProductForm({
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-md font-bold text-content-primary">
             <Ruler size={16} className="text-secondary" />
-            Available Sizes
+            Option 2 (optional)
           </label>
+          <input
+            type="text"
+            aria-label="Name of option 2"
+            placeholder="Option name (e.g. Size, Capacity, Material)"
+            maxLength={30}
+            value={optionLabels.size}
+            onChange={(e) => setOptionLabels((prev) => ({ ...prev, size: e.target.value }))}
+            className="w-full max-w-xs rounded-xl border border-edge bg-surface px-3 py-1.5 text-md font-bold text-content-primary placeholder:font-normal placeholder:text-content-tertiary focus:border-secondary focus:outline-none"
+          />
 
-          {/* Apparel presets */}
-          <div className="flex flex-wrap gap-1.5">
+          {/* Apparel presets, only while this option is a size */}
+          <div className={secondIsSize ? 'flex flex-wrap gap-1.5' : 'hidden'}>
             {PRESET_SIZES.map((sz) => {
               const active = sizes.includes(sz);
               return (
@@ -702,7 +768,7 @@ export default function ProductForm({
           </div>
 
           {/* Shoe / number presets */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className={secondIsSize ? 'flex flex-wrap items-center gap-1.5' : 'hidden'}>
             <span className="text-xs font-bold text-content-tertiary">Shoes:</span>
             {PRESET_SHOE_SIZES.map((sz) => {
               const active = sizes.includes(sz);
@@ -727,7 +793,7 @@ export default function ProductForm({
           <div className="flex items-center gap-2">
             <input
               type="text"
-              placeholder="Custom size (e.g. One Size, 32W x 34L, 250ml)"
+              placeholder={secondIsSize ? 'Your own size (e.g. One Size, 32W x 34L, 250ml)' : `Add a value for ${secondLabel}`}
               value={customSize}
               onChange={(e) => setCustomSize(e.target.value)}
               onKeyDown={(e) => {
@@ -743,7 +809,7 @@ export default function ProductForm({
               onClick={() => handleAddCustomSize()}
               className="inline-flex items-center gap-1 rounded-xl bg-surface border border-edge px-3 py-1.5 text-sm font-bold text-content-primary hover:bg-surface-tint"
             >
-              <Plus size={14} /> Add Size
+              <Plus size={14} /> Add
             </button>
           </div>
 
@@ -783,26 +849,27 @@ export default function ProductForm({
           />
           <span>
             <span className="block text-md font-bold text-content-primary">
-              Track stock and SKU per variation
+              Picture, stock and SKU per variation
             </span>
             <span className="block text-xs text-content-tertiary">
-              One row for every colour and size combination above. Prices left empty use the
-              product&rsquo;s prices.
+              One row for every combination of the options above, each with its own picture,
+              stock and SKU. Prices left empty use the product&rsquo;s prices.
             </span>
           </span>
         </label>
 
         {trackVariants && variantDrafts.length === 0 && (
           <p className="rounded-md bg-warning/10 px-3 py-2 text-sm font-semibold text-warning">
-            Choose at least one colour or size above to create variations.
+            Add at least one value to an option above to create variations.
           </p>
         )}
 
         {trackVariants && variantDrafts.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px] border-separate border-spacing-y-1.5 text-sm">
+            <table className="w-full min-w-[640px] border-separate border-spacing-y-1.5 text-sm">
               <thead>
                 <tr className="text-left text-xs font-bold uppercase tracking-[0.4px] text-content-tertiary">
+                  <th className="pr-2">Picture</th>
                   <th className="pr-2">Variation</th>
                   <th className="pr-2">SKU</th>
                   <th className="pr-2">Stock</th>
@@ -819,6 +886,42 @@ export default function ProductForm({
                   const levelsOpen = openVariantLevels === name;
                   return (
                     <tr key={name} className="align-top">
+                      <td className="w-16 pr-2">
+                        <label
+                          title={`Picture for ${name}`}
+                          className="relative flex h-12 w-12 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed border-edge bg-surface-tint hover:border-secondary"
+                        >
+                          {variantFiles[name]?.preview || variant.image_url ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={variantFiles[name]?.preview || variant.image_url}
+                              alt=""
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <Upload size={14} className="text-content-tertiary" />
+                          )}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            aria-label={`Picture for ${name}`}
+                            className="sr-only"
+                            onChange={(e) => {
+                              pickVariantImage(name, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                          />
+                        </label>
+                        {(variantFiles[name] || variant.image_url) && (
+                          <button
+                            type="button"
+                            onClick={() => clearVariantImage(name)}
+                            className="mt-0.5 block text-2xs font-bold text-error hover:underline"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </td>
                       <td className="pr-2 pt-1.5 font-bold text-content-primary notranslate" translate="no">
                         {name}
                       </td>

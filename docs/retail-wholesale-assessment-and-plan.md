@@ -27,7 +27,9 @@ This document answers point 16 of your requirements letter (technical assessment
 
 **Wholesale price levels.** Any number of levels per product (for example 100 units at 0.50, 500 at 0.45, 1000 at 0.40). The level reached applies to the whole quantity.
 
-**Variations.** Each colour and size combination can have its own SKU, stock, retail price, wholesale price and price levels. The product's stock is always the total of its variations.
+**Variations.** The supplier names the options of a product freely (Colour, Pattern, Model, Capacity or anything else) and types their own values; nothing is limited to a fixed list. Each variation can have its own picture, SKU, stock, retail price, wholesale price and price levels. The product's stock is always the total of its variations.
+
+**Variation pictures on the product page.** Variations that have a picture are shown as picture buttons. Pointing at a button (or tapping it on a phone) shows that variation's available stock and the minimum order that applies to the buyer; choosing it shows its picture in the gallery. The sample variation names that the old product page displayed on every product ("Standard Edition", "Slate Gray" and similar), which were not the supplier's own, have been removed.
 
 **Shared stock.** Retail and wholesale orders draw from the same stock. Stock is reserved at checkout, cannot be oversold, and returns when a checkout is abandoned or an order is cancelled before it ships.
 
@@ -41,7 +43,8 @@ These follow your letter and your answers of this week.
 2. **Wholesale Only products are hidden from personal accounts and from visitors who are not signed in.** They are visible to approved business accounts, administrators and the supplier who owns them. This is enforced in the database, so it applies to every list, search and product page on the website and in the app.
 3. **Price levels on variations.** One set of levels on the product applies to all variations. A supplier may give a variation its own wholesale price and its own levels.
 4. **The wholesale minimum is counted on the product total across all variations.** With a minimum of 100, an order of 50 in size M and 50 in size L is accepted.
-5. **Stock and minimum order are separate.** A product can have 30 units in stock and a wholesale minimum of 100; it then cannot be ordered at wholesale until stock allows it.
+5. **Any whole quantity may be ordered** from the minimum up to the available stock. The quantities of the price levels are thresholds, not fixed packs: with levels at 100, 500 and 1,000 units, an order of 150 units pays the 100-unit price on all 150. The retail minimum is 1 unless the supplier sets another.
+6. **Stock and minimum order are separate.** A product can have 30 units in stock and a wholesale minimum of 100; it then cannot be ordered at wholesale until stock allows it.
 
 ## 4. Points that need your approval
 
@@ -54,6 +57,8 @@ Your letter asks that nothing is implemented differently without your approval. 
 | C | On a Retail and Wholesale product, a business account ordering fewer units than the wholesale minimum is not refused: it pays the retail price. | Otherwise a business account could buy less than a personal account can. |
 | D | Stock returns automatically only when an order is cancelled before it has shipped. | A shipped parcel is not back on the shelf until it is physically returned. |
 | E | A new business account has no wholesale access until an administrator approves it. | Your answer says "registered and approved". |
+| F | A product has up to two option groups (for example Pattern and Size), each named by the supplier, and every combination of their values is one variation. | Two groups cover the usual cases. A third group can be added if you need it. |
+| G | The wholesale minimum next to a variation is shown to approved business accounts only. A personal account sees the retail minimum when it is above 1. | Wholesale terms are not shown to personal accounts (rule 1). |
 
 ## 5. Existing data
 

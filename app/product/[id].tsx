@@ -11,7 +11,9 @@ import { ArrowLeft, ShoppingCart, Store, MapPin, Star, Package, Minus, Plus, Tag
 import { Colors, Palette } from '@/constants/Colors';
 import { useCurrency } from '@/contexts/CurrencyContext';
 import { useTheme } from '@/contexts/ThemeContext';
-import { findVariant, purchaseTerms, sellingModeOf, wholesaleLevels } from '@/lib/pricing';
+import {
+  findVariant, optionLabelsOf, purchaseTerms, sellingModeOf, variantImageFor, wholesaleLevels,
+} from '@/lib/pricing';
 import { loadProductTerms, type ProductTerms } from '@/lib/product-terms';
 
 const COLOR_HEX_MAP: Record<string, string> = {
@@ -391,7 +393,14 @@ export default function ProductDetail() {
     );
   }
 
-  const images = getImages();
+  // The product's pictures, then the pictures of its variations.
+  const images = [...getImages()];
+  for (const v of terms.variants) {
+    if (v.image_url && !images.some((img: any) => img.image_url === v.image_url)) {
+      images.push({ image_url: v.image_url } as any);
+    }
+  }
+  const optionLabels = optionLabelsOf(product.specifications);
   const selection = getSelection()!;
   const { buy, stock, blockedReason, hasVariants, variant } = selection;
   const price = buy.unitPrice ?? 0;
@@ -408,6 +417,20 @@ export default function ProductDetail() {
   // The wholesale price ladder, shown to business accounts only.
   const priceLevels = selection.isBusiness ? wholesaleLevels(product, terms.tiers, variant) : [];
   const countedQty = inCartQty + quantity;
+
+  // Stock and minimum of one variation, told on its button and under the options.
+  const minimumLine = selection.isBusiness && sellingMode !== 'retail'
+    ? `Wholesale minimum: ${wholesaleMOQ} units`
+    : requiredMOQ > 1 ? `Minimum order: ${requiredMOQ} units` : null;
+  const optionInfo = (color: string, size: string): string | null => {
+    if (!hasVariants) return null;
+    const found = findVariant(terms.variants, color, size);
+    if (!found) return 'Not available';
+    const stockLine = found.stock_quantity > 0 ? `${found.stock_quantity} in stock` : 'Out of stock';
+    return minimumLine ? `${stockLine} · ${minimumLine}` : stockLine;
+  };
+  const showVariantImages = hasVariants && Array.isArray(product.specifications?.colors)
+    && product.specifications.colors.some((c: string) => variantImageFor(terms.variants, c, selectedSize));
 
   return (
     <View style={[styles.container, language.rtl && { direction: 'rtl' }]}>
@@ -639,7 +662,7 @@ export default function ProductDetail() {
           {product.specifications?.colors && Array.isArray(product.specifications.colors) && product.specifications.colors.length > 0 && (
             <View style={[styles.section, language.rtl && { alignItems: 'flex-end' }]}>
               <View style={[styles.variantHeaderRow, language.rtl && { flexDirection: 'row-reverse' }]}>
-                <Text style={styles.sectionTitle}>Colour</Text>
+                <Text style={styles.sectionTitle}>{optionLabels.color}</Text>
                 {selectedColor ? (
                   <Text style={styles.selectedVariantText}>{selectedColor}</Text>
                 ) : null}
@@ -648,14 +671,24 @@ export default function ProductDetail() {
                 {product.specifications.colors.map((c: string) => {
                   const active = selectedColor === c;
                   const colorKey = c.toLowerCase().trim();
-                  const hex = COLOR_HEX_MAP[colorKey] || '#6366F1';
+                  const hex = COLOR_HEX_MAP[colorKey];
+                  const picture = showVariantImages ? variantImageFor(terms.variants, c, selectedSize) : null;
+                  const info = optionInfo(c, selectedSize);
                   return (
                     <TouchableOpacity
                       key={c}
-                      style={[styles.variantChip, styles.colorChip, active && styles.variantChipActive]}
+                      style={[
+                        styles.variantChip, styles.colorChip, active && styles.variantChipActive,
+                        showVariantImages && { flexDirection: 'column', width: 84, paddingHorizontal: 6, paddingVertical: 6, gap: 4 },
+                      ]}
+                      accessibilityLabel={info ? `${c}, ${info}` : c}
                       onPress={() => {
                         setSelectedColor(c);
-                        if (product.specifications?.colors && images.length > 1) {
+                        const own = variantImageFor(terms.variants, c, selectedSize);
+                        const ownIdx = own ? images.findIndex((img: any) => img.image_url === own) : -1;
+                        if (ownIdx >= 0) {
+                          setSelectedImageIdx(ownIdx);
+                        } else if (!hasVariants && product.specifications?.colors && images.length > 1) {
                           const idx = product.specifications.colors.indexOf(c);
                           if (idx >= 0 && idx < images.length) {
                             setSelectedImageIdx(idx);
@@ -663,16 +696,35 @@ export default function ProductDetail() {
                         }
                       }}
                     >
-                      <View
-                        style={[
-                          styles.colorDot,
-                          { backgroundColor: hex },
-                          colorKey === 'white' && { borderWidth: 1, borderColor: '#CBD5E1' }
-                        ]}
-                      />
-                      <Text style={[styles.variantChipText, active && styles.variantChipTextActive]}>
+                      {showVariantImages ? (
+                        picture ? (
+                          <Image source={{ uri: picture }} style={{ width: 64, height: 64, borderRadius: 8 }} resizeMode="cover" />
+                        ) : (
+                          <View style={{ width: 64, height: 64, borderRadius: 8, backgroundColor: '#F1F5F9' }} />
+                        )
+                      ) : hex ? (
+                        <View
+                          style={[
+                            styles.colorDot,
+                            { backgroundColor: hex },
+                            colorKey === 'white' && { borderWidth: 1, borderColor: '#CBD5E1' }
+                          ]}
+                        />
+                      ) : null}
+                      <Text
+                        style={[styles.variantChipText, active && styles.variantChipTextActive, showVariantImages && { textAlign: 'center', fontSize: 12 }]}
+                        numberOfLines={2}
+                      >
                         {c}
                       </Text>
+                      {showVariantImages && hasVariants && (
+                        <Text style={{ fontSize: 10, color: '#64748B', textAlign: 'center' }} numberOfLines={1}>
+                          {(() => {
+                            const found = findVariant(terms.variants, c, selectedSize);
+                            return found ? (found.stock_quantity > 0 ? `${found.stock_quantity} in stock` : 'Out of stock') : '—';
+                          })()}
+                        </Text>
+                      )}
                     </TouchableOpacity>
                   );
                 })}
@@ -684,7 +736,7 @@ export default function ProductDetail() {
           {product.specifications?.sizes && Array.isArray(product.specifications.sizes) && product.specifications.sizes.length > 0 && (
             <View style={[styles.section, language.rtl && { alignItems: 'flex-end' }]}>
               <View style={[styles.variantHeaderRow, language.rtl && { flexDirection: 'row-reverse' }]}>
-                <Text style={styles.sectionTitle}>Size</Text>
+                <Text style={styles.sectionTitle}>{optionLabels.size}</Text>
                 {selectedSize ? (
                   <Text style={styles.selectedVariantText}>{selectedSize}</Text>
                 ) : null}
@@ -705,6 +757,15 @@ export default function ProductDetail() {
                   );
                 })}
               </View>
+            </View>
+          )}
+
+          {hasVariants && variant && (
+            <View style={[styles.moqBanner, { marginBottom: 16 }, language.rtl && { flexDirection: 'row-reverse' }]}>
+              <Package size={13} color="#1D4ED8" />
+              <Text style={[styles.moqBannerText, language.rtl && { textAlign: 'right' }]}>
+                {variant.name}{variant.sku ? ` · SKU: ${variant.sku}` : ''} · {optionInfo(selectedColor, selectedSize)}
+              </Text>
             </View>
           )}
 

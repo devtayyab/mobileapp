@@ -65,7 +65,7 @@ export default function CartScreen() {
         .from('cart_items')
         .select(`
           id, product_id, variant_id, quantity,
-          product_variants(id, name, options, sku, stock_quantity, b2c_price, b2b_price, is_active),
+          product_variants(id, name, options, sku, stock_quantity, b2c_price, b2b_price, image_url, is_active),
           products(id, name, b2c_price, b2b_price, selling_mode, moq, b2c_moq, currency, stock_quantity,
             product_images(image_url, is_primary, display_order))
         `)
@@ -138,6 +138,8 @@ export default function CartScreen() {
   const hasProblems = cartItems.some((item) => getProblem(item) !== null);
 
   const getProductImage = (item: CartItem) => {
+    // The picture of the chosen variation, when it has one.
+    if (item.product_variants?.image_url) return item.product_variants.image_url;
     const primary = item.products.product_images?.find(img => img.is_primary);
     return primary?.image_url || item.products.product_images?.[0]?.image_url;
   };

@@ -4,9 +4,11 @@
  * Used by app/supplier/add-product.tsx and app/supplier/edit-product.tsx so
  * the two screens stay identical.
  */
-import { useMemo } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, TextInput, Switch } from 'react-native';
-import { Plus, Trash2 } from 'lucide-react-native';
+import { useMemo, useState } from 'react';
+import {
+  View, Text, StyleSheet, TouchableOpacity, TextInput, Switch, Image, ActivityIndicator,
+} from 'react-native';
+import { ImagePlus, Plus, Trash2 } from 'lucide-react-native';
 import { useTheme } from '@/contexts/ThemeContext';
 import type { Palette } from '@/constants/Colors';
 import type { SellingMode } from '@/lib/pricing';
@@ -115,6 +117,38 @@ export function TierEditor({
   );
 }
 
+/**
+ * The supplier's own name for an option group ("Colour", "Pattern", "Model"…).
+ */
+export function OptionNameField({
+  title,
+  value,
+  onChange,
+  placeholder,
+}: {
+  title: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+}) {
+  const Colors = useTheme();
+  const styles = useMemo(() => createStyles(Colors), [Colors]);
+  return (
+    <View style={{ marginBottom: 10 }}>
+      <Text style={styles.label}>{title}</Text>
+      <Text style={[styles.hint, { marginBottom: 6 }]}>Name this option as you like.</Text>
+      <TextInput
+        style={[styles.input, styles.inputCompact, { fontWeight: '700' }]}
+        placeholder={placeholder}
+        placeholderTextColor="#94A3B8"
+        value={value}
+        onChangeText={onChange}
+        maxLength={30}
+      />
+    </View>
+  );
+}
+
 export function VariantEditor({
   enabled,
   onToggle,
@@ -123,7 +157,10 @@ export function VariantEditor({
   onChange,
   showRetail,
   showWholesale,
+  onPickImage,
 }: {
+  /** Lets the supplier choose a picture and returns its public URL (null = cancelled). */
+  onPickImage?: () => Promise<string | null>;
   enabled: boolean;
   onToggle: (on: boolean) => void;
   /** False until at least one colour or size has been chosen. */
@@ -139,17 +176,29 @@ export function VariantEditor({
   const update = (index: number, patch: Partial<VariantDraft>) =>
     onChange(variants.map((variant, i) => (i === index ? { ...variant, ...patch } : variant)));
 
+  const [pickingFor, setPickingFor] = useState<number | null>(null);
+  const pickImage = async (index: number) => {
+    if (!onPickImage || pickingFor != null) return;
+    setPickingFor(index);
+    try {
+      const url = await onPickImage();
+      if (url) update(index, { image_url: url });
+    } finally {
+      setPickingFor(null);
+    }
+  };
+
   const total = variants.reduce((sum, v) => sum + (parseInt(v.stock_quantity) || 0), 0);
 
   return (
     <View>
       <View style={styles.switchRow}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.label}>Track stock and SKU per variation</Text>
+          <Text style={styles.label}>Picture, stock and SKU per variation</Text>
           <Text style={styles.hint}>
             {canEnable
-              ? 'Each colour / size combination gets its own stock, SKU and optional prices.'
-              : 'Choose at least one colour or size above first.'}
+              ? 'Each combination of the options above gets its own picture, stock, SKU and optional prices.'
+              : 'Add at least one value to an option above first.'}
           </Text>
         </View>
         <Switch
@@ -167,7 +216,34 @@ export function VariantEditor({
           </Text>
           {variants.map((variant, index) => (
             <View key={draftName(variant)} style={styles.variantCard}>
-              <Text style={styles.variantName}>{draftName(variant)}</Text>
+              <View style={styles.variantHead}>
+                {onPickImage && (
+                  <TouchableOpacity
+                    style={styles.variantThumb}
+                    onPress={() => pickImage(index)}
+                    accessibilityLabel={`Picture for ${draftName(variant)}`}
+                  >
+                    {pickingFor === index ? (
+                      <ActivityIndicator size="small" color={Colors.secondary} />
+                    ) : variant.image_url ? (
+                      <Image source={{ uri: variant.image_url }} style={styles.variantThumbImage} />
+                    ) : (
+                      <ImagePlus size={18} color={Colors.text.tertiary} />
+                    )}
+                  </TouchableOpacity>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.variantName, { marginBottom: 2 }]}>{draftName(variant)}</Text>
+                  {onPickImage &&
+                    (variant.image_url ? (
+                      <TouchableOpacity onPress={() => update(index, { image_url: '' })}>
+                        <Text style={styles.removeImageText}>Remove picture</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <Text style={styles.hint}>Tap the box to add a picture</Text>
+                    ))}
+                </View>
+              </View>
               <View style={styles.pairRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.smallLabel}>Stock</Text>
@@ -282,5 +358,14 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
     borderWidth: 1, borderColor: Colors.border.medium, backgroundColor: Colors.background.primary,
   },
   variantName: { fontSize: 14, fontWeight: '800', color: Colors.text.primary, marginBottom: 8 },
+  variantHead: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  variantThumb: {
+    width: 52, height: 52, borderRadius: 10, overflow: 'hidden',
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderStyle: 'dashed', borderColor: Colors.border.medium,
+    backgroundColor: Colors.background.secondary,
+  },
+  variantThumbImage: { width: 52, height: 52 },
+  removeImageText: { fontSize: 11, fontWeight: '700', color: '#EF4444' },
   pairRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
 });

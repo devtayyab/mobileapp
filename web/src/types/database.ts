@@ -54,6 +54,7 @@ type ProductVariantRow = {
   stock_quantity: number;
   b2c_price: number | null;
   b2b_price: number | null;
+  image_url?: string | null;
   is_active: boolean;
   display_order: number;
   created_at: string;
