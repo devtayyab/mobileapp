@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FolderTree, Plus, Trash2 } from 'lucide-react';
+import { FolderTree, Plus, Trash2, Upload } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { compressImage } from '@/lib/compress-image';
 import { useToast } from '@/providers/ToastProvider';
 import {
   Badge,
@@ -20,9 +21,9 @@ import {
 import { AdminToggleRow } from '@/components/admin/AdminToggleRow';
 
 /**
- * Only the columns the mobile screen manages. `categories` also has
- * `parent_id` and `image_url`, which app/admin/categories.tsx never touches —
- * the update payload leaves them alone rather than nulling them out.
+ * The columns the admin manages, including the category picture
+ * (`image_url`, shown on the home page and in the shop). `categories` also
+ * has `parent_id`, which is left alone.
  *
  * NOTE: `categories` has **no `updated_at` column** (migration 20260115152126),
  * unlike countries/couriers — never send one.
@@ -34,6 +35,7 @@ export type AdminCategoryRow = {
   description: string | null;
   display_order: number;
   is_active: boolean;
+  image_url: string | null;
 };
 
 type FormState = {
@@ -42,6 +44,8 @@ type FormState = {
   description: string;
   display_order: string;
   is_active: boolean;
+  /** Saved picture URL; '' = none. */
+  image_url: string;
 };
 
 const EMPTY_FORM: FormState = {
@@ -50,6 +54,7 @@ const EMPTY_FORM: FormState = {
   description: '',
   display_order: '0',
   is_active: true,
+  image_url: '',
 };
 
 /**
@@ -69,6 +74,8 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
   const [editing, setEditing] = useState<AdminCategoryRow | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [slugTouched, setSlugTouched] = useState(false);
+  // A picture chosen in the form but not uploaded yet.
+  const [pickedImage, setPickedImage] = useState<{ file: File; preview: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<{ name?: string; slug?: string }>({});
   const [pendingDelete, setPendingDelete] = useState<AdminCategoryRow | null>(null);
@@ -85,6 +92,7 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
 
   const openCreate = () => {
     setEditing(null);
+    setPickedImage(null);
     setForm(EMPTY_FORM);
     setSlugTouched(false);
     setErrors({});
@@ -93,6 +101,7 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
 
   const openEdit = (category: AdminCategoryRow) => {
     setEditing(category);
+    setPickedImage(null);
     setForm({
       name: category.name,
       slug: category.slug,
@@ -100,6 +109,7 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
       display_order: String(category.display_order ?? 0),
       // Mobile defaults a null flag to active.
       is_active: category.is_active !== false,
+      image_url: category.image_url ?? '',
     });
     // Never re-derive the slug of a live category from its name.
     setSlugTouched(true);
@@ -122,7 +132,34 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
     setErrors(nextErrors);
     if (Object.keys(nextErrors).length > 0) return;
 
+    setSaving(true);
+    const supabase = createClient();
+
+    // Upload a newly chosen picture first, so the row is saved with its URL.
+    let imageUrl: string | null = form.image_url || null;
+    if (pickedImage) {
+      try {
+        const file = await compressImage(pickedImage.file);
+        const ext = file.name.split('.').pop() || 'jpg';
+        const path = `categories/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        const { error: uploadError } = await supabase.storage
+          .from('product-images')
+          .upload(path, file, { contentType: file.type, cacheControl: '31536000' });
+        if (uploadError) throw new Error(uploadError.message);
+        imageUrl = supabase.storage.from('product-images').getPublicUrl(path).data.publicUrl;
+      } catch (err) {
+        setSaving(false);
+        toast({
+          title: 'Could not upload the picture',
+          message: err instanceof Error ? err.message : 'Please try again.',
+          kind: 'error',
+        });
+        return;
+      }
+    }
+
     const payload = {
+      image_url: imageUrl,
       name: form.name.trim(),
       slug: slugify(form.slug),
       description: form.description.trim() || null,
@@ -130,19 +167,16 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
       is_active: form.is_active,
     };
 
-    setSaving(true);
-    const supabase = createClient();
-
     const { data, error } = editing
       ? await supabase
           .from('categories')
           .update(payload)
           .eq('id', editing.id)
-          .select('id, name, slug, description, display_order, is_active')
+          .select('id, name, slug, description, display_order, is_active, image_url')
       : await supabase
           .from('categories')
           .insert(payload)
-          .select('id, name, slug, description, display_order, is_active');
+          .select('id, name, slug, description, display_order, is_active, image_url');
 
     setSaving(false);
 
@@ -235,8 +269,13 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
       sortValue: (c) => c.name.toLowerCase(),
       render: (c) => (
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-tint text-primary">
-            <FolderTree size={17} />
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-surface-tint text-primary">
+            {c.image_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={c.image_url} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <FolderTree size={17} />
+            )}
           </span>
           <div className="min-w-0">
             <p className="truncate font-bold text-content-primary">{c.name}</p>
@@ -384,6 +423,56 @@ export function CategoryEditor({ initialCategories }: { initialCategories: Admin
                 : 'Derived from the name until you edit it — saved as '}
               <code className="font-bold">{slugify(form.slug) || '…'}</code>
             </p>
+          </div>
+
+          <div>
+            <p className="mb-1.5 text-md font-bold text-content-primary">Category Picture</p>
+            <div className="flex items-center gap-3">
+              <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-edge bg-surface-tint text-content-tertiary">
+                {pickedImage?.preview || form.image_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={pickedImage?.preview || form.image_url}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <FolderTree size={24} />
+                )}
+              </span>
+              <div className="space-y-1.5">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-edge bg-surface px-3 py-1.5 text-sm font-bold text-content-primary hover:bg-surface-tint">
+                  <Upload size={14} />
+                  {pickedImage || form.image_url ? 'Change picture' : 'Upload picture'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    aria-label="Category picture"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) setPickedImage({ file, preview: URL.createObjectURL(file) });
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+                {(pickedImage || form.image_url) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPickedImage(null);
+                      setForm((prev) => ({ ...prev, image_url: '' }));
+                    }}
+                    className="block text-sm font-bold text-error hover:underline"
+                  >
+                    Remove picture
+                  </button>
+                )}
+                <p className="text-sm text-content-tertiary">
+                  Shown on the home page and in the shop. A square picture works best.
+                </p>
+              </div>
+            </div>
           </div>
 
           <Textarea
