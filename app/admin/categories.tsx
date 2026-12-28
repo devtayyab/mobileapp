@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, KeyboardAvoidingView, Platform, Switch } from 'react-native';
+import { View, Text, StyleSheet, FlatList, TouchableOpacity, TextInput, ActivityIndicator, Alert, Modal, KeyboardAvoidingView, Platform, Switch, Image, ScrollView } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { decode } from 'base64-arraybuffer';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, Plus, FolderTree, Search, Edit2, X } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -14,6 +16,7 @@ type Category = {
   description: string;
   is_active: boolean;
   display_order: number;
+  image_url?: string | null;
 };
 
 export default function AdminCategories() {
@@ -33,6 +36,39 @@ export default function AdminCategories() {
   const [formDescription, setFormDescription] = useState('');
   const [formOrder, setFormOrder] = useState('0');
   const [formActive, setFormActive] = useState(true);
+  // Public URL of the category picture; '' = none.
+  const [formImage, setFormImage] = useState('');
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  /** Choose a picture, upload it, keep its public URL for saving. */
+  const pickImage = async () => {
+    if (uploadingImage) return;
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.8,
+        base64: true,
+      });
+      const asset = result.canceled ? null : result.assets?.[0];
+      if (!asset?.uri || !asset.base64) return;
+
+      setUploadingImage(true);
+      const fileExt = asset.uri.split('.').pop() || 'jpg';
+      const filePath = `categories/${Date.now()}-${Math.random().toString(36).substring(7)}.${fileExt}`;
+      const { error } = await supabase.storage
+        .from('product-images')
+        .upload(filePath, decode(asset.base64), {
+          contentType: `image/${fileExt === 'png' ? 'png' : 'jpeg'}`,
+          cacheControl: '31536000',
+        });
+      if (error) throw error;
+      setFormImage(supabase.storage.from('product-images').getPublicUrl(filePath).data.publicUrl);
+    } catch (err: any) {
+      Alert.alert('Error', err?.message || 'The picture could not be uploaded.');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
 
   useEffect(() => {
     fetchCategories();
@@ -56,6 +92,7 @@ export default function AdminCategories() {
     setFormDescription(category.description || '');
     setFormOrder((category.display_order || 0).toString());
     setFormActive(category.is_active !== false); // default to true if null
+    setFormImage(category.image_url || '');
     setModalVisible(true);
   };
 
@@ -66,6 +103,7 @@ export default function AdminCategories() {
     setFormDescription('');
     setFormOrder('0');
     setFormActive(true);
+    setFormImage('');
     setModalVisible(true);
   };
 
@@ -81,6 +119,7 @@ export default function AdminCategories() {
       description: formDescription,
       display_order: parseInt(formOrder, 10) || 0,
       is_active: formActive,
+      image_url: formImage || null,
     };
 
     if (editingCategory) {
@@ -142,7 +181,11 @@ export default function AdminCategories() {
             <View style={styles.categoryCard}>
               <View style={styles.cardHeader}>
                 <View style={styles.cardTitleWrap}>
-                  <FolderTree size={20} color={Colors.primary} />
+                  {item.image_url ? (
+                    <Image source={{ uri: item.image_url }} style={styles.cardThumb} />
+                  ) : (
+                    <FolderTree size={20} color={Colors.primary} />
+                  )}
                   <Text style={styles.categoryName}>{item.name}</Text>
                 </View>
                 <View style={[styles.statusBadge, { backgroundColor: item.is_active ? Colors.background.tertiary : '#FEE2E2' }]}>
@@ -172,7 +215,11 @@ export default function AdminCategories() {
       {/* Edit/Add Modal */}
       <Modal visible={modalVisible} transparent animationType="slide">
         <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-          <View style={styles.modalContent}>
+          <ScrollView
+            style={styles.modalContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{editingCategory ? 'Edit Category' : 'Add Category'}</Text>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
@@ -191,6 +238,29 @@ export default function AdminCategories() {
               placeholder="e.g. Electronics" 
             />
 
+            <Text style={styles.label}>Category Picture</Text>
+            <View style={styles.imageRow}>
+              <TouchableOpacity style={styles.imageBox} onPress={pickImage} accessibilityLabel="Category picture">
+                {uploadingImage ? (
+                  <ActivityIndicator color={Colors.primary} />
+                ) : formImage ? (
+                  <Image source={{ uri: formImage }} style={styles.imageBoxImage} />
+                ) : (
+                  <FolderTree size={26} color={Colors.text.tertiary} />
+                )}
+              </TouchableOpacity>
+              <View style={{ flex: 1, gap: 8 }}>
+                <TouchableOpacity style={styles.imageBtn} onPress={pickImage} disabled={uploadingImage}>
+                  <Text style={styles.imageBtnText}>{formImage ? 'Change picture' : 'Upload picture'}</Text>
+                </TouchableOpacity>
+                {!!formImage && (
+                  <TouchableOpacity onPress={() => setFormImage('')}>
+                    <Text style={styles.imageRemoveText}>Remove picture</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
             <Text style={styles.label}>Slug (URL-friendly name)</Text>
             <TextInput style={styles.input} value={formSlug} onChangeText={setFormSlug} placeholder="e.g. electronics" autoCapitalize="none" />
 
@@ -205,10 +275,10 @@ export default function AdminCategories() {
               <Switch value={formActive} onValueChange={setFormActive} />
             </View>
 
-            <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving}>
+            <TouchableOpacity style={styles.saveBtn} onPress={handleSave} disabled={saving || uploadingImage}>
               {saving ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveBtnText}>Save Category</Text>}
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
     </View>
@@ -249,7 +319,20 @@ const createStyles = (Colors: Palette) => StyleSheet.create({
   infoValue: { fontSize: 14, fontWeight: '600', color: Colors.text.secondary },
   editBtn: { width: 36, height: 36, borderRadius: 18, backgroundColor: Colors.background.tertiary, justifyContent: 'center', alignItems: 'center' },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalContent: { backgroundColor: Colors.background.primary, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24 },
+  modalContent: { backgroundColor: Colors.background.primary, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 24, flexGrow: 0, maxHeight: '90%' },
+  cardThumb: { width: 32, height: 32, borderRadius: 8 },
+  imageRow: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  imageBox: {
+    width: 76, height: 76, borderRadius: 14, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: Colors.border.medium, backgroundColor: Colors.background.secondary,
+  },
+  imageBoxImage: { width: 76, height: 76 },
+  imageBtn: {
+    alignSelf: 'flex-start', paddingHorizontal: 14, paddingVertical: 9, borderRadius: 10,
+    borderWidth: 1, borderColor: Colors.border.medium, backgroundColor: Colors.background.secondary,
+  },
+  imageBtnText: { fontSize: 14, fontWeight: '700', color: Colors.text.primary },
+  imageRemoveText: { fontSize: 13, fontWeight: '700', color: Colors.error },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   modalTitle: { fontSize: 20, fontWeight: '800', color: Colors.text.primary },
   label: { fontSize: 14, fontWeight: '600', color: Colors.text.secondary, marginBottom: 8, marginTop: 16 },

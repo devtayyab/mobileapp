@@ -19,7 +19,7 @@ export default async function AdminCategoriesPage() {
 
   const { data, error } = await supabase
     .from('categories')
-    .select('id, name, slug, description, display_order, is_active')
+    .select('id, name, slug, description, display_order, is_active, image_url')
     .order('display_order', { ascending: true });
 
   const categories = (data ?? []) as AdminCategoryRow[];
